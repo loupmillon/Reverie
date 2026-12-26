@@ -25,15 +25,29 @@ static float maxStep (const std::vector<float>& x) { float m = 0; for (size_t i 
 int main()
 {
     // Fréquences
-    const double ref[8] { 146.832, 164.814, 174.614, 195.998, 220.0, 233.082, 261.626, 293.665 };
+    const double ref[7] { 146.832, 164.814, 174.614, 195.998, 220.0, 233.082, 261.626 }; // rangée grave, gamme par défaut
     bool f = true, micro = true;
     for (int i = 0; i < kNumNotes; ++i)
     {
-        f = f && std::abs (sourceFrequency (2 * i) - ref[i]) < 0.001;
+        f = f && std::abs (sourceFrequency (2 * i) - ref[i % 7] * (i < 7 ? 1 : 2)) < 0.002;
         micro = micro && std::abs (1200.0 * std::log2 (sourceFrequency (2 * i + 1) / sourceFrequency (2 * i)) - 50.0) < 1e-9;
     }
-    CHECK (f, "frequences des 8 notes");
+    CHECK (f, "frequences des 14 notes en re mineur, seconde rangee a l'octave");
     CHECK (micro, "variantes a +50 cents");
+
+    // Gammes
+    {
+        bool shape = true, unique = true;
+        for (int s = 0; s < kNumScales; ++s)
+        {
+            const int third = noteMidi (s, 2) - noteMidi (s, 0);
+            shape = shape && third == (kScales[(size_t) s].minor ? 3 : 4) && noteMidi (s, 0) % 12 == kScales[(size_t) s].tonic
+                          && noteMidi (s, 7) - noteMidi (s, 0) == 12;
+            for (int n = 1; n < kNumNotes; ++n) unique = unique && noteMidi (s, n) > noteMidi (s, n - 1);
+        }
+        CHECK (shape, "24 gammes : tonique, tierce et octave");
+        CHECK (unique, "aucune note en double dans aucune gamme");
+    }
 
     EngineParams p;
     { auto e = make (48000, p); CHECK (render (*e, p, 48000).peak() == 0.0f, "silence exact au chargement"); }
@@ -87,6 +101,66 @@ int main()
         CHECK (render (*e, q, 48000).peak (24000) == 0.0f, "zero numerique exact apres fermeture (SPACE = 0)");
     }
 
+    // Changement de gamme en plein son : phase continue, pas de saut, arrivée exacte
+    {
+        EngineParams q; q.space = 0; q.drift = 0; q.level[0] = q.level[8] = 1.0f;
+        auto e = make (48000, q); render (*e, q, 24000);
+        const float before = maxStep (render (*e, q, 24000).l);
+        bool smooth = true, exact = true;
+        for (int s = 0; s < kNumScales; ++s)
+        {
+            q.scale = s;
+            const double phase = e->voice (0).getPhase();
+            e->process (std::vector<float> (1).data(), std::vector<float> (1).data(), 1, q);
+            double moved = e->voice (0).getPhase() - phase; if (moved < 0) moved += 2.0;
+            smooth = smooth && moved < 0.02 && maxStep (render (*e, q, 9600).l) < before * 2.5f; // l'aigu a une pente plus forte
+            for (int i = 0; i < kNumSources; ++i) exact = exact && std::abs (e->voice (i).getCurrentHz() - sourceFrequency (i, s)) < 1e-6;
+        }
+        CHECK (smooth, "changement de gamme sans saut de phase ni discontinuite");
+        CHECK (exact, "accordage exact apres chaque changement de gamme");
+    }
+
+    // Pitch bend : +/-200 cents, la note seule, sans clic, retour exact
+    {
+        EngineParams q; q.space = 0; q.drift = 0; q.level[0] = 1.0f;
+        auto e = make (48000, q); render (*e, q, 24000);
+        const float before = maxStep (render (*e, q, 24000).l);
+        const auto cents = [&] (int i) { return 1200.0 * std::log2 (e->voice (i).getCurrentHz() / sourceFrequency (i)); };
+        bool exact = true, smooth = true;
+        for (float b : { 200.0f, -200.0f, 37.0f, 900.0f, 0.0f })
+        {
+            q.bend[0] = q.bend[13] = b;
+            smooth = smooth && maxStep (render (*e, q, 9600).l) < before * 1.3f;
+            const double want = std::min (b, 200.0f);
+            for (int i = 0; i < kNumSources; ++i) exact = exact && std::abs (cents (i) - (i == 0 || i == 26 ? want : 0.0)) < 1e-3;
+        }
+        CHECK (exact, "pitch bend exact, borne a +/-200 cents, sans effet sur les autres sources");
+        CHECK (smooth, "pitch bend sans discontinuite");
+    }
+
+    // Sons : tous audibles, stables, de volume comparable, et silence exact une fois fermés
+    {
+        bool ok = true; double low = 1e9, high = 0;
+        for (int s = 0; s < kNumSounds; ++s)
+        {
+            EngineParams q; q.space = 0; q.sound = s; q.level[0] = q.level[4] = q.level[8] = 0.8f;
+            auto e = make (48000, q); render (*e, q, 9600);
+            const auto o = render (*e, q, 240000);
+            double rms = 0; for (size_t i = 0; i < o.l.size(); ++i) rms += (double) o.l[i] * o.l[i] + (double) o.r[i] * o.r[i];
+            rms = std::sqrt (rms / (2.0 * o.l.size())); low = std::min (low, rms); high = std::max (high, rms);
+            q.level.fill (0); render (*e, q, 48000);
+            ok = ok && std::isfinite (rms) && render (*e, q, 4800).peak() == 0.0f;
+        }
+        std::printf ("info  ecart de volume entre sons : %.1f dB\n", 20 * std::log10 (high / low));
+        CHECK (ok && low > 0.005 && high < low * 2.0, "tous les sons : audibles, stables, silence exact apres fermeture");
+
+        EngineParams q; q.space = 0; q.level[4] = 1.0f; q.sound = 1;
+        auto e = make (48000, q); render (*e, q, 24000);
+        const float a = maxStep (render (*e, q, 24000).l);
+        q.sound = 4; const float during = maxStep (render (*e, q, 14400).l), b = maxStep (render (*e, q, 48000).l);
+        CHECK (during <= std::max (a, b) * 1.1f, "passage d'un son a l'autre sans discontinuite");
+    }
+
     // Queue de réverbération
     {
         EngineParams q; q.level[2] = 1.0f;
@@ -122,9 +196,9 @@ int main()
     }
 
     // Niveaux par défaut (information) et charge CPU
-    for (int count : { 1, 4, 16 })
+    for (int count : { 1, 4, 14, 28 })
     {
-        EngineParams q; for (int i = 0; i < count; ++i) q.level[(size_t) (i * 16 / count)] = 1.0f;
+        EngineParams q; for (int i = 0; i < count; ++i) q.level[(size_t) (i * kNumSources / count)] = 1.0f;
         auto e = make (48000, q);
         const auto t0 = std::chrono::steady_clock::now();
         const auto o = render (*e, q, 480000);

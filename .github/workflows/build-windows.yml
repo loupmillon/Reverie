@@ -1,14 +1,115 @@
-name: Build Windows VST3
-on: [push, workflow_dispatch]
+name: Windows
+
+# Chaque pull request est compilée et testée.
+# Sur main, si la version de CMakeLists.txt n'a pas encore sa release, elle est publiée.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build and test
-        run: ./build.ps1
+    timeout-minutes: 45
+    defaults:
+      run:
         shell: pwsh
-      - uses: actions/upload-artifact@v4
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        id: version
+        run: |
+          $m = Select-String -Path CMakeLists.txt -Pattern 'project\(Reverie VERSION (\d+\.\d+\.\d+)'
+          if (-not $m) { throw "Version introuvable dans CMakeLists.txt" }
+          "version=$($m.Matches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+
+      - name: Compilation et tests
+        run: ./build.ps1
+
+      - name: pluginval
+        run: |
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip -OutFile "$env:RUNNER_TEMP/pluginval.zip"
+          Expand-Archive "$env:RUNNER_TEMP/pluginval.zip" "$env:RUNNER_TEMP/pluginval"
+          $plugin = Resolve-Path build/Reverie_artefacts/Release/VST3/Reverie.vst3
+          $p = Start-Process "$env:RUNNER_TEMP/pluginval/pluginval.exe" -Wait -PassThru -NoNewWindow -RedirectStandardOutput pluginval.log `
+            -ArgumentList '--strictness-level', '8', '--validate-in-process', '--validate', "`"$plugin`""
+          Get-Content pluginval.log -Tail 40
+          if ($p.ExitCode -ne 0) { throw "pluginval a échoué (code $($p.ExitCode))" }
+
+      - name: Installateur
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+          $bundle = Resolve-Path build/Reverie_artefacts/Release/VST3/Reverie.vst3
+          & $iscc "/DAppVersion=$env:VERSION" "/DBundle=$bundle" installer/Reverie.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Compress-Archive -Path $bundle -DestinationPath "dist/Reverie-$env:VERSION-VST3.zip"
+
+      - name: Essai de l'installateur
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $installed = "$env:CommonProgramFiles\VST3\Reverie.vst3"
+          $setup = Resolve-Path "dist/Reverie-$env:VERSION-Setup.exe"
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installation : code $($p.ExitCode)" }
+          $dll = "$installed\Contents\x86_64-win\Reverie.vst3"
+          if (-not (Test-Path $dll)) { throw "Plugin absent après installation : $dll" }
+          $p = Start-Process "$env:ProgramFiles\lumaa\Reverie\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if (Test-Path $dll) { throw "Plugin encore présent après désinstallation" }
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: Reverie-VST3-win64
-          path: build/Reverie_artefacts/Release/VST3/
+          name: Reverie-Windows
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.build.outputs.version }}
+    steps:
+      - name: Release déjà publiée ?
+        id: existing
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "$TAG existe déjà : rien à publier. Pour une nouvelle release, augmenter la version dans CMakeLists.txt."
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/download-artifact@v8
+        if: steps.existing.outputs.found == 'false'
+        with:
+          name: Reverie-Windows
+          path: dist
+
+      - name: Publication
+        if: steps.existing.outputs.found == 'false'
+        run: |
+          cat > notes.md <<'EOF'
+          **Installation** : fermer FL Studio, télécharger et lancer le fichier `Setup.exe` ci-dessous, puis dans FL Studio : Options > Manage plugins > Find installed plugins.
+
+          L'installateur n'est pas signé. Si Windows affiche un avertissement : « Informations complémentaires », puis « Exécuter quand même ».
+          EOF
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Reverie ${TAG#v}" --notes-file notes.md --generate-notes

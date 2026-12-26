@@ -4,10 +4,14 @@ using namespace reverie;
 
 namespace
 {
-constexpr float noteX[kNumNotes] { 95, 207, 319, 431, 543, 618, 693, 805 };
 constexpr const char* globalIds[] { "master_gain", "space", "warmth", "brightness", "drift" };
 constexpr const char* globalNames[] { "MASTER", "SPACE", "WARMTH", "BRIGHTNESS", "DRIFT" };
-constexpr float microY = 130, accidentalY = 260, naturalY = 350, globalY = 512;
+constexpr float globalY = 522;
+constexpr float rowTop[kNumRows] { 72, 276 };                       // haut de chaque rangée
+constexpr float microY = 22, blackY = 102, whiteY = 138;            // centres, depuis le haut de la rangée
+constexpr int microSize = 44, blackSize = 62, whiteSize = 76;
+constexpr float firstX = 86, columnWidth = 117;                     // même écart entre toutes les notes
+constexpr int leverWidth = 26, leverHeight = 84;
 float globalX (int i) { return 95.0f + (float) i * 112.0f; }
 }
 
@@ -16,30 +20,90 @@ ReveriePanel::ReveriePanel (ReverieProcessor& p) : processor (p)
     setLookAndFeel (&lookAndFeel);
     setOpaque (true);
 
-    const auto add = [this] (const juce::String& id, EndlessKnob::Style style, float x, float y, int size)
+    const auto add = [this] (const juce::String& id, Knob::Style style, float x, float y, int size)
     {
-        auto* k = knobs.add (new EndlessKnob (*processor.state.getParameter (id), style));
+        auto* k = knobs.add (new Knob (*processor.state.getParameter (id), style));
         addAndMakeVisible (k);
         k->setBounds (juce::Rectangle<int> (size, size).withCentre ({ (int) x, (int) y }));
     };
 
+    for (int i = 0; i < kNumSources; ++i)
+        add (sourceId (i), Knob::Style::small, 0, 0, microSize);
+    for (int i = 0; i < 5; ++i)
+        add (globalIds[i], Knob::Style::small, globalX (i), globalY, 56);
+
     for (int n = 0; n < kNumNotes; ++n)
     {
-        const bool acc = kNotes[(size_t) n].accidental;
-        add (sourceId (2 * n), acc ? EndlessKnob::Style::black : EndlessKnob::Style::ivory,
-             noteX[n], acc ? accidentalY : naturalY, acc ? 86 : 100);
-        add (sourceId (2 * n + 1), EndlessKnob::Style::small, noteX[n], microY, 66);
+        auto* lever = levers.add (new BendLever (*processor.state.getParameter (bendId (n))));
+        lever->onReadout = [knob = knobs[2 * n]] (const juce::String& text) { knob->setReadout (text); };
+        addAndMakeVisible (lever);
     }
-    for (int i = 0; i < 5; ++i)
-        add (globalIds[i], EndlessKnob::Style::small, globalX (i), globalY, 56);
+
+    // GAMME : une colonne mineure, une colonne majeure
+    auto& scaleRoot = *scaleBox.getRootMenu();
+    for (int i = 0; i < kNumScales; ++i)
+    {
+        if (i == 0 || kScales[(size_t) i].minor != kScales[(size_t) i - 1].minor)
+        {
+            if (i > 0) scaleRoot.addColumnBreak();
+            scaleRoot.addSectionHeader (kScales[(size_t) i].minor ? "MINEURES" : "MAJEURES");
+        }
+        scaleRoot.addItem (i + 1, juce::String::fromUTF8 (kScales[(size_t) i].name));
+    }
+    // SON : groupé par famille
+    auto& soundRoot = *soundBox.getRootMenu();
+    for (int i = 0; i < kNumSounds; ++i)
+    {
+        const auto family = juce::String::fromUTF8 (kSounds[(size_t) i].family);
+        if (i == 0 || family != juce::String::fromUTF8 (kSounds[(size_t) i - 1].family)) soundRoot.addSectionHeader (family);
+        soundRoot.addItem (i + 1, juce::String::fromUTF8 (kSounds[(size_t) i].name));
+    }
+    addAndMakeVisible (soundBox); soundBox.setBounds (392, 26, 180, 28); soundBox.setTitle ("SON");
+    addAndMakeVisible (scaleBox); scaleBox.setBounds (662, 26, 190, 28); scaleBox.setTitle ("GAMME");
+    auto& scaleParameter = *processor.state.getParameter ("scale");
+    soundMenu = std::make_unique<juce::ComboBoxParameterAttachment> (*processor.state.getParameter ("sound"), soundBox);
+    scaleMenu = std::make_unique<juce::ComboBoxParameterAttachment> (scaleParameter, scaleBox);
+    scaleListener = std::make_unique<juce::ParameterAttachment> (scaleParameter, [this] (float v) { applyScale (juce::roundToInt (v)); });
+    scaleListener->sendInitialUpdate();
 
     addAndMakeVisible (allOffButton);
-    allOffButton.setBounds (750, 494, 96, 36);
+    allOffButton.setBounds (750, 504, 96, 36);
     allOffButton.onClick = [this] { allOff(); };
     setSize (width, height);
 }
 
 ReveriePanel::~ReveriePanel() { setLookAndFeel (nullptr); }
+
+juce::Point<float> ReveriePanel::noteCentre (int note) const
+{
+    return { firstX + columnWidth * (float) (note % kNotesPerRow),
+             rowTop[note / kNotesPerRow] + (isBlackKey (noteMidi (scale, note)) ? blackY : whiteY) };
+}
+
+// Chaque potard garde son degré et ses réglages ; sa hauteur et sa couleur suivent le clavier.
+void ReveriePanel::applyScale (int newScale)
+{
+    scale = juce::jlimit (0, kNumScales - 1, newScale);
+    for (int n = 0; n < kNumNotes; ++n)
+    {
+        const bool black = isBlackKey (noteMidi (scale, n));
+        const auto c = noteCentre (n);
+        const juce::String name (noteName (scale, n));
+        const auto place = [] (juce::Component& k, juce::Point<float> p, int size)
+        {
+            k.setBounds (juce::Rectangle<int> (size, size).withCentre (p.roundToInt()));
+        };
+        place (*knobs[2 * n], c, black ? blackSize : whiteSize);
+        knobs[2 * n]->setAppearance (black ? Knob::Style::black : Knob::Style::ivory, name);
+        place (*knobs[2 * n + 1], { c.x, rowTop[n / kNotesPerRow] + microY }, microSize);
+        knobs[2 * n + 1]->setAppearance (Knob::Style::small, name + " +50");
+        const int size = black ? blackSize : whiteSize;
+        levers[n]->setBounds (juce::Rectangle<int> (leverWidth, leverHeight)
+                                  .withCentre ({ juce::roundToInt (c.x) + size / 2 + 14, juce::roundToInt (c.y) }));
+        levers[n]->setTitle (name + " bend");
+    }
+    repaint();
+}
 
 void ReveriePanel::allOff()
 {
@@ -87,7 +151,8 @@ void ReveriePanel::paint (juce::Graphics& g)
     g.setColour (colours::text); g.setFont (technicalFont (19.0f, true));
     g.drawText ("R E V E R I E", 48, 28, 240, 24, juce::Justification::centredLeft);
     g.setColour (colours::dim); g.setFont (technicalFont (11.0f));
-    g.drawText ("D MIN", 732, 30, 120, 20, juce::Justification::centredRight);
+    g.drawText ("SON", 332, 30, 52, 20, juce::Justification::centredRight);
+    g.drawText ("GAMME", 594, 30, 60, 20, juce::Justification::centredRight);
 
     const auto label = [&g] (const juce::String& t, float x, float y, float size, juce::Colour c)
     {
@@ -97,16 +162,21 @@ void ReveriePanel::paint (juce::Graphics& g)
 
     for (int n = 0; n < kNumNotes; ++n)
     {
-        const bool acc = kNotes[(size_t) n].accidental;
-        const float x = noteX[n], top = microY + 46, bottom = (acc ? accidentalY - 46 : naturalY - 54);
-        g.setColour (colours::trace);
-        g.drawLine (x, top, x, bottom, 1.5f);
-        g.fillEllipse (x - 3, top - 3, 6, 6); g.fillEllipse (x - 3, bottom - 3, 6, 6);
-        label (juce::String::fromUTF8 ("+\xc2\xbc"), x, microY + 38, 11.0f, colours::dim);
-        label (kNotes[(size_t) n].name, x, acc ? accidentalY + 53 : naturalY + 66, 14.0f, colours::text);
+        const bool black = isBlackKey (noteMidi (scale, n));
+        const auto c = noteCentre (n);
+        const float half = 0.5f * (float) (black ? blackSize : whiteSize);
+        const float micro = rowTop[n / kNotesPerRow] + microY, top = micro + 37, bottom = c.y - half - 1;
+        if (bottom > top)
+        {
+            g.setColour (colours::trace);
+            g.drawLine (c.x, top, c.x, bottom, 1.5f);
+            g.fillEllipse (c.x - 2.5f, bottom - 2.5f, 5, 5);
+        }
+        label (juce::String::fromUTF8 ("+\xc2\xbc"), c.x, micro + 28, 11.0f, colours::dim);
+        label (noteName (scale, n), c.x, c.y + half + 9, black ? 12.0f : 13.0f, colours::text);
     }
 
-    g.setColour (juce::Colours::black.withAlpha (0.3f)); g.fillRoundedRectangle (40, 456, 820, 108, 8.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.3f)); g.fillRoundedRectangle (40, 480, 820, 96, 8.0f);
     for (int i = 0; i < 5; ++i) label (globalNames[i], globalX (i), globalY + 39, 10.0f, colours::dim);
 }
 

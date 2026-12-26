@@ -32,7 +32,8 @@ private:
     reverie::EngineParams readParameters() const noexcept;
 
     std::array<std::atomic<float>*, reverie::kNumSources> levels {};
-    std::atomic<float>* master, * space, * warmth, * brightness, * drift;
+    std::array<std::atomic<float>*, reverie::kNumNotes> bends {};
+    std::atomic<float>* master, * space, * warmth, * brightness, * drift, * scale, * sound;
     reverie::DroneEngine engine;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ReverieProcessor)
 };
