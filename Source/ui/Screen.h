@@ -53,18 +53,15 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto outer = getLocalBounds().toFloat();
-        const auto glass = outer.reduced (5.0f);
-
-        // cadre
-        g.setGradientFill ({ juce::Colour (0xff050505), 0, 0, juce::Colour (0xff3a3632), 0, outer.getBottom(), false });
-        g.fillRoundedRectangle (outer, 17.0f);
+        // le cadre et son renfoncement font partie de l'image de la façade
+        const auto glass = getLocalBounds().toFloat();
+        constexpr float corner = 10.0f;
         g.setColour (juce::Colours::black);
-        g.fillRoundedRectangle (glass, 13.0f);
+        g.fillRoundedRectangle (glass, corner);
 
         {
             juce::Graphics::ScopedSaveState saved (g);
-            juce::Path clip; clip.addRoundedRectangle (glass, 13.0f);
+            juce::Path clip; clip.addRoundedRectangle (glass, corner);
             g.reduceClipRegion (clip);
             area = glass;
             drawParticles (g);
@@ -73,18 +70,15 @@ public:
             drawFocusFront (g);
             drawText (g);
 
-            // reflet du verre
-            juce::Path shine;
-            shine.startNewSubPath (glass.getTopLeft());
-            shine.lineTo (glass.getX() + glass.getWidth() * 0.62f, glass.getY());
-            shine.lineTo (glass.getX() + glass.getWidth() * 0.44f, glass.getBottom());
-            shine.lineTo (glass.getBottomLeft());
-            shine.closeSubPath();
-            g.setGradientFill ({ juce::Colours::white.withAlpha (0.075f), 0, glass.getY(), juce::Colours::white.withAlpha (0.008f), 0, glass.getBottom(), false });
-            g.fillPath (shine);
+            // verre : reflet doux d'une fenêtre en haut à gauche, liseré clair sur le bord bas, ombre du cadre en haut
+            g.setGradientFill ({ juce::Colours::white.withAlpha (0.085f), glass.getX() + glass.getWidth() * 0.16f, glass.getY() - 14.0f,
+                                 juce::Colours::transparentWhite, glass.getX() + glass.getWidth() * 0.62f, glass.getBottom(), true });
+            g.fillRect (glass);
+            g.setGradientFill ({ juce::Colours::black.withAlpha (0.75f), 0, glass.getY(), juce::Colours::transparentBlack, 0, glass.getY() + 7.0f, false });
+            g.fillRect (glass.withHeight (7.0f));
         }
-        g.setColour (juce::Colours::black);                    g.drawRoundedRectangle (glass, 13.0f, 1.6f);
-        g.setColour (juce::Colours::white.withAlpha (0.10f));  g.drawRoundedRectangle (outer.reduced (0.6f), 16.5f, 1.0f);
+        g.setGradientFill ({ juce::Colours::transparentWhite, 0, glass.getCentreY(), juce::Colours::white.withAlpha (0.13f), 0, glass.getBottom(), false });
+        g.drawRoundedRectangle (glass.reduced (0.7f), corner - 0.7f, 0.9f);
     }
 
 private:
@@ -230,6 +224,9 @@ private:
         // souffle et craquements : grain
         if (due (presence * (120.0f * (s.air * 0.4f + s.hiss * 12.0f) + 14.0f * s.crackle)))
             add ({ random.nextFloat(), random.nextFloat(), 0, 0, 0.6f + 0.5f * random.nextFloat(), 0, 0.16f, 0.55f, false });
+        // phaser : anneaux fins qui traversent l'écran
+        if (due (s.phaser * presence * 1.3f))
+            add ({ 0.0f, 0.5f, 0.32f, 0, 10.0f, 7.0f, 3.1f, 0.22f * s.phaser, true });
         // BRIGHTNESS : éclats
         if (due (energyOf (Focus::brightness) * 40.0f * value ("brightness")))
             add ({ random.nextFloat(), random.nextFloat() * 0.8f, 0, 0, 0.7f + 1.2f * random.nextFloat(), 0, 0.45f, 1.0f, false });
@@ -396,11 +393,11 @@ private:
             g.setColour (juce::Colours::white.withAlpha (light));
             g.drawText (text, r, where, false);
         };
-        const auto inner = area.reduced (13.0f, 7.0f);
+        const auto inner = area.reduced (11.0f, 5.0f);
         const auto name = juce::String::fromUTF8 (kSounds[(size_t) choice ("sound")].name);
         const float big = energyOf (Focus::sound);
-        if (big > 0) write (name, inner, 24.0f, big, juce::Justification::centred);
-        if (big < 1) write (name, inner, 11.0f, 0.62f * (1.0f - big), juce::Justification::bottomLeft);
+        if (big > 0) write (name, inner, 23.0f, big, juce::Justification::centred);
+        if (big < 1) write (name, inner, 12.5f, 0.62f * (1.0f - big), juce::Justification::bottomLeft);
 
         juce::String title;
         switch (focus)
@@ -408,18 +405,18 @@ private:
             case Focus::note:       title = juce::String (noteName (choice ("scale"), focusIndex / 2, choice ("octave"))) + (focusIndex % 2 ? " +50   " : "   ")
                                             + levelText (value (sourceId (focusIndex))); break;
             case Focus::bend:       title = juce::String (noteName (choice ("scale"), focusIndex, choice ("octave"))) + "   " + textOf (bendId (focusIndex)); break;
-            case Focus::master:     title = "MASTER   " + textOf ("master_gain"); break;
-            case Focus::space:      title = "SPACE   " + textOf ("space"); break;
-            case Focus::warmth:     title = "WARMTH   " + textOf ("warmth"); break;
-            case Focus::brightness: title = "BRIGHTNESS   " + textOf ("brightness"); break;
-            case Focus::drift:      title = "DRIFT   " + textOf ("drift"); break;
-            case Focus::octave:     title = "OCTAVE   " + textOf ("octave"); break;
+            case Focus::master:     title = "Master   " + textOf ("master_gain"); break;
+            case Focus::space:      title = "Space   " + textOf ("space"); break;
+            case Focus::warmth:     title = "Warmth   " + textOf ("warmth"); break;
+            case Focus::brightness: title = "Brightness   " + textOf ("brightness"); break;
+            case Focus::drift:      title = "Drift   " + textOf ("drift"); break;
+            case Focus::octave:     title = "Octave   " + textOf ("octave"); break;
             case Focus::scale:      title = textOf ("scale"); break;
-            case Focus::allOff:     title = "ALL OFF"; break;
+            case Focus::allOff:     title = "All off"; break;
             case Focus::sound:
             case Focus::none:       break;
         }
-        if (title.isNotEmpty() && energy > 0) write (title, inner, 13.0f, juce::jmin (1.0f, energy * 1.8f), juce::Justification::topRight);
+        if (title.isNotEmpty() && energy > 0) write (title, inner, 14.0f, juce::jmin (1.0f, energy * 1.8f), juce::Justification::topRight);
     }
     juce::String textOf (const juce::String& id) const { return processor.state.getParameter (id)->getCurrentValueAsText(); }
 

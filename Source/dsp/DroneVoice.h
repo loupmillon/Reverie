@@ -36,6 +36,7 @@ public:
         toneDrift.reset  ((uint32_t) index * 4u + 14u);
         for (auto& p : sidePhase) p = 0.5 * (r.next() + 1.0);
         noise.s = r.s;
+        bloomPhase = 0.5 * (r.next() + 1.0); bloomRate = 0.75 + 0.25 * (r.next() + 1.0); // un rythme propre à chaque note
     }
 
     void setGain (float g) noexcept { gain.set (g); }
@@ -56,7 +57,7 @@ public:
 
     float next (const Timbre& t, const Sound& s, const SineTable& sine) noexcept
     {
-        if (counter == 0) updatePitch (t, sine);
+        if (counter == 0) updatePitch (t, s, sine);
         if (--counter < 0) counter = 0;
 
         phase += increment;
@@ -86,6 +87,7 @@ public:
             if (tineIndex > 0.0f) m += tineIndex * sine (14.0 * p);
             analog += s.bell * sine (p + 4.0 + (double) m);
         }
+        if (s.res > 0.0f) analog += s.res * (float) (1.0 - p) * sine (resRatio * p); // nul au raccord : pas de saut
         if (s.air > 0.0f)  analog += s.air * noise.next();
 
         // passe-bas TPT 12 dB/octave
@@ -105,7 +107,8 @@ public:
             x += s.crackle * spark;
         }
         const float y = (std::tanh (drive * (x + bias)) - biasOut) * satNorm;
-        return y * amp * gain.next();
+        bloomGain += bloomStep;
+        return y * amp * bloomGain * gain.next();
     }
 
 private:
@@ -130,7 +133,7 @@ private:
         return sum;
     }
 
-    void updatePitch (const Timbre& t, const SineTable& sine) noexcept
+    void updatePitch (const Timbre& t, const Sound& s, const SineTable& sine) noexcept
     {
         counter = controlInterval;
         const double seconds = controlInterval / rate;
@@ -138,6 +141,12 @@ private:
         level = ampDrift.advance (seconds, sine);
         pw    = widthDrift.advance (seconds, sine);
         tone  = toneDrift.advance (seconds, sine);
+
+        bloomPhase += s.bloomHz * bloomRate * seconds; if (bloomPhase >= 1.0) bloomPhase -= 1.0;
+        const float open = 0.5f + 0.5f * sine (bloomPhase);
+        const float target = 1.0f - s.bloom * (1.0f - open * open * (3.0f - 2.0f * open));
+        bloomStep = (target - bloomGain) / (float) controlInterval;
+        if (s.bloom <= 0.0f && std::abs (target - bloomGain) < 1.0e-4f) { bloomGain = 1.0f; bloomStep = 0; }
 
         if (glideLeft > 0) hz = --glideLeft == 0 ? targetHz : hz * glideRatio;
         increment = hz * std::pow (2.0, (double) (2.0f * t.drift * pitch + bend.next() + t.pitch) / 1200.0) / rate;
@@ -162,6 +171,7 @@ private:
         // la modulation s'efface quand ses harmoniques approchent de la limite
         bellIndex = s.bellIndex * (float) std::clamp (1.5 - 7.0 * hz / nyquistLimit, 0.0, 1.0);
         tineIndex = s.tine * (float) std::clamp (1.5 - 14.0 * hz / nyquistLimit, 0.0, 1.0);
+        resRatio = std::min ((double) s.resRatio * std::pow (2.0, (double) (s.resMotion * level)), 0.5 * nyquistLimit / hz);
         crackleOdds = (float) (10.0 / rate);
 
         float sum = 0.0f;
@@ -192,6 +202,8 @@ private:
     int glideLeft = 0;
     float offsetCos[numPartials] {}, offsetSin[numPartials] {}, partialAmp[numPartials] {};
     float level = 0, pw = 0, tone = 0, bellIndex = 0, tineIndex = 0, crackleOdds = 0, spark = 0;
+    double bloomPhase = 0, bloomRate = 1, resRatio = 3;
+    float bloomGain = 1, bloomStep = 0;
     int activePartials = 0, counter = 0;
     bool started = false, stale = true;
     Random noise;

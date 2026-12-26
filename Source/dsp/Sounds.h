@@ -21,6 +21,8 @@ struct Sound
     float tracking = 0, filterMotion = 0;            // le filtre suit la note ; balayage lent, en octaves
     float hiss = 0, crackle = 0;                     // bruit blanc et craquements, après le filtre
     float fold = 0;                                  // repliement d'onde
+    float res = 0, resRatio = 3, resMotion = 0;      // onde résonante : sinus au rapport resRatio, relancé à chaque période ; balayage en octaves
+    float bloom = 0, bloomHz = 0.1f;                 // chaque note éclot et s'efface à son propre rythme
 
     float analogMix = 0.55f, organMix = 0.45f;
     std::array<float, numPartials> organ { 0.10f, 1.0f, 0.48f, 0.25f, 0.18f, 0.08f, 0.06f, 0.04f }; // 0.5x 1x 2x 3x 4x 5x 6x 8x
@@ -31,6 +33,8 @@ struct Sound
     float tremolo = 0, tremoloHz = 4.0f;
     float crush = 0;                                 // grain d'échantillonneur
     float formant = 0, formantA = 700, formantB = 1200; // dosage, puis deux résonances en Hz
+    float formantMotion = 0;                         // les résonances se déplacent, en octaves : la voyelle change
+    float phaser = 0, phaserHz = 0.2f;
     float delay = 0, delayFeedback = 0.4f;
     float reverb = 1, shimmer = 0;                   // reverb multiplie SPACE
     float trim = 1.0f;                               // égalise le volume perçu entre les sons
@@ -41,7 +45,8 @@ struct Sound
                         &Sound::fm1, &Sound::fm2, &Sound::tine, &Sound::tracking, &Sound::filterMotion, &Sound::hiss,
                         &Sound::crackle, &Sound::wobble, &Sound::vibrato, &Sound::tremolo, &Sound::tremoloHz, &Sound::crush,
                         &Sound::formant, &Sound::formantA, &Sound::formantB, &Sound::delay, &Sound::delayFeedback,
-                        &Sound::reverb, &Sound::shimmer,
+                        &Sound::reverb, &Sound::shimmer, &Sound::res, &Sound::resRatio, &Sound::resMotion, &Sound::bloom,
+                        &Sound::bloomHz, &Sound::formantMotion, &Sound::phaser, &Sound::phaserHz,
                         &Sound::bellIndex, &Sound::air, &Sound::width, &Sound::widthMotion, &Sound::cutoff, &Sound::damping,
                         &Sound::fold, &Sound::analogMix, &Sound::organMix, &Sound::swell, &Sound::chorus,
                         &Sound::chorusDepth, &Sound::trim })
@@ -53,7 +58,7 @@ struct Sound
 struct SoundInfo { const char* name; const char* family; };
 
 // Ordre stable (automation et projets existants) : ajouter à la fin seulement.
-inline constexpr std::array<SoundInfo, 42> kSounds {{
+inline constexpr std::array<SoundInfo, 71> kSounds {{
     { "Reverie", "ORIGINE" },
     { "Velours", "ROND" },          { "Flûte de brume", "ROND" },   { "Abysses", "ROND" },
     { "Rasoir", "TRANCHANT" },      { "Néon", "TRANCHANT" },        { "Fil de fer", "TRANCHANT" },
@@ -70,7 +75,17 @@ inline constexpr std::array<SoundInfo, 42> kSounds {{
     { "Poussière", "TEXTURE" },     { "Souffle", "TEXTURE" },       { "Cassette", "TEXTURE" },
     { "Circuit plié", "TEXTURE" },  { "Essaim", "TEXTURE" },        { "Voix de synthèse", "TEXTURE" },
     { "Boréal", "PLANANT" },        { "Glacier", "PLANANT" },       { "Océan lent", "PLANANT" },
-    { "Constellation", "PLANANT" } }};
+    { "Constellation", "PLANANT" },
+    { "Clavier de cire", "KEYS" }, { "Piano sous la neige", "KEYS" }, { "Tine liquide", "KEYS" },
+    { "Orgue de poche", "KEYS" }, { "Fil d'or", "LEAD" }, { "Chant profond", "LEAD" },
+    { "Sirène douce", "LEAD" }, { "Comète", "LEAD" }, { "Phase ambrée", "ANALOGIQUE" },
+    { "Lampes tièdes", "ANALOGIQUE" }, { "Cordes 76", "ANALOGIQUE" }, { "Sous-bois", "ANALOGIQUE" },
+    { "Marée", "PLANANT" }, { "Lucioles", "PLANANT" }, { "Aube polaire", "PLANANT" },
+    { "Grande nef", "PLANANT" }, { "Galet", "ROND" }, { "Bulle", "ROND" },
+    { "Ouate", "ROND" }, { "Givre", "TRANCHANT" }, { "Lame de phase", "TRANCHANT" },
+    { "Éclat", "TRANCHANT" }, { "Vinyle sous la pluie", "TEXTURE" }, { "Moteur lent", "TEXTURE" },
+    { "Radio lointaine", "TEXTURE" }, { "Bouche d'ombre", "CRÉATIF" }, { "Balancier", "CRÉATIF" },
+    { "Cristal liquide", "CRÉATIF" }, { "Horloges", "CRÉATIF" } }};
 inline constexpr int kNumSounds = (int) kSounds.size();
 
 inline std::array<Sound, kNumSounds> makeSounds()
@@ -181,12 +196,86 @@ inline std::array<Sound, kNumSounds> makeSounds()
     { auto& s = all[41]; analog (s, 0, 0, 0.7f, 0.1f); mix (s, 0.35f); s.organ = { 0.5f, 1.0f, 0.9f, 0, 0.8f, 0, 0, 0.6f }; s.tremolo = 0.4f; s.tremoloHz = 0.6f; s.swell = 0.55f; s.vibrato = 2;
       fx (s, 0.4f, 3.0f, 0.45f, 0.6f, 2.5f, 0.4f); }
 
+    // 1.4 : onde résonante, éclosion, phaser et voyelles mouvantes
+    const auto resonant = [] (Sound& s, float level, float ratio, float motion) { s.res = level; s.resRatio = ratio; s.resMotion = motion; };
+    const auto blooming = [] (Sound& s, float depth, float hz) { s.bloom = depth; s.bloomHz = hz; };
+    const auto phased = [] (Sound& s, float amount, float hz) { s.phaser = amount; s.phaserHz = hz; };
+    const auto vowel = [] (Sound& s, float amount, float a, float b, float motion) { s.formant = amount; s.formantA = a; s.formantB = b; s.formantMotion = motion; };
+
+    { auto& s = all[42]; analog (s, 0, 0.35f, 0.3f, 0); mix (s, 0.9f); s.width = 0.22f; resonant (s, 0.55f, 3.0f, 0.3f); s.cutoff = -0.8f; s.tracking = 0.3f;
+      s.organ = { 0, 1.0f, 0.2f, 0.1f, 0, 0, 0, 0 }; s.hiss = 0.006f; phased (s, 0.7f, 0.35f); fx (s, 0, 2.0f, 0.08f, 0.3f, 1.2f, 0); }
+    { auto& s = all[43]; analog (s, 0, 0, 0.55f, 0.35f); mix (s, 0.75f); s.bell = 0.25f; s.fm1 = 0.05f; s.tine = 0.01f; s.cutoff = -1.2f; s.damping = 1.6f;
+      s.organ = { 0, 1.0f, 0.25f, 0, 0.12f, 0, 0, 0 }; s.hiss = 0.022f; s.wobble = 6; blooming (s, 0.35f, 0.16f); fx (s, 0.2f, 2.0f, 0.15f, 0.4f, 2.4f, 0.25f); }
+    { auto& s = all[44]; analog (s, 0, 0, 0.25f, 0); mix (s, 0.92f); s.bell = 0.85f; s.fm1 = 0.15f; s.tine = 0.02f; s.cutoff = 0.4f; phased (s, 0.9f, 0.22f);
+      s.organ = { 0, 1.0f, 0.2f, 0, 0, 0, 0, 0 }; s.tremolo = 0.25f; s.tremoloHz = 2.4f; fx (s, 0.15f, 1.6f, 0.12f, 0.35f, 1.5f, 0); }
+    { auto& s = all[45]; analog (s, 0, 0.4f, 0, 0.2f); mix (s, 0.55f); s.width = 0.5f; resonant (s, 0.25f, 4.0f, 0); s.cutoff = -0.3f; s.crush = 0.55f;
+      s.organ = { 0, 1.0f, 0.5f, 0.35f, 0.3f, 0, 0, 0.15f }; s.vibrato = 7; s.hiss = 0.010f; s.wobble = 4; fx (s, 0.35f, 1.0f, 0, 0.3f, 1.0f, 0); }
+
+    { auto& s = all[46]; analog (s, 0.15f, 0, 0.35f, 0); mix (s, 0.95f); resonant (s, 0.75f, 4.5f, 0.9f); s.cutoff = 0.6f; s.tracking = 0.4f; s.vibrato = 5;
+      fx (s, 0.25f, 1.6f, 0.4f, 0.55f, 1.8f, 0); }
+    { auto& s = all[47]; analog (s, 0.25f, 0, 0.7f, 0.1f); mix (s, 0.95f); s.cutoff = -0.2f; s.tracking = 0.4f; vowel (s, 0.7f, 420, 950, 0.8f); s.vibrato = 10; s.wobble = 10; s.swell = 0.3f;
+      fx (s, 0.2f, 2.5f, 0.35f, 0.55f, 2.8f, 0.1f); }
+    { auto& s = all[48]; analog (s, 0, 0, 0.9f, 0.15f); mix (s, 0.9f); resonant (s, 0.20f, 2.0f, 0.4f); s.cutoff = 0; s.tracking = 0.7f; s.vibrato = 18; s.air = 0.08f; blooming (s, 0.4f, 0.12f);
+      s.organ = { 0, 1.0f, 0.15f, 0, 0, 0, 0, 0 }; fx (s, 0.3f, 2.0f, 0.3f, 0.5f, 2.4f, 0.15f); }
+    { auto& s = all[49]; analog (s, 0.2f, 0, 0, 0); s.ensemble = 0.7f; s.detune = 10; mix (s, 0.95f); resonant (s, 0.35f, 6.0f, 1.0f); s.cutoff = 0.9f; s.damping = 0.8f; s.filterMotion = 0.9f;
+      phased (s, 0.4f, 0.08f); fx (s, 0.35f, 2.2f, 0.45f, 0.6f, 2.2f, 0.4f); }
+
+    { auto& s = all[50]; analog (s, 0.5f, 0.2f, 0, 0); s.ensemble = 0.45f; s.detune = 8; mix (s, 0.88f); s.cutoff = -0.2f; s.damping = 0.8f; phased (s, 1.0f, 0.11f); s.filterMotion = 0.4f;
+      s.organ = { 0.6f, 1.0f, 0, 0, 0, 0, 0, 0 }; s.hiss = 0.006f; fx (s, 0.3f, 2.4f, 0, 0.4f, 1.4f, 0); }
+    { auto& s = all[51]; analog (s, 0.3f, 0, 0.2f, 0.5f); mix (s, 0.7f); s.fold = 0.4f; s.cutoff = -1.3f; s.damping = 0.9f; s.organ = { 0.8f, 1.0f, 0.3f, 0.15f, 0, 0, 0, 0 };
+      s.hiss = 0.012f; s.crackle = 0.06f; s.wobble = 4; blooming (s, 0.2f, 0.3f); fx (s, 0.25f, 1.8f, 0, 0.4f, 1.2f, 0); }
+    { auto& s = all[52]; analog (s, 0.4f, 0, 0, 0); s.ensemble = 0.9f; s.detune = 12; mix (s, 0.75f); s.cutoff = 0.6f; s.damping = 1.2f; s.organ = { 0, 0.5f, 1.0f, 0, 0.6f, 0, 0, 0 };
+      phased (s, 0.65f, 0.16f); s.wobble = 4; s.hiss = 0.010f; fx (s, 0.9f, 2.8f, 0, 0.4f, 1.6f, 0); }
+    { auto& s = all[53]; analog (s, 0.4f, 0.4f, 0.2f, 0); mix (s, 0.7f); s.width = 0.42f; s.widthMotion = 0.12f; s.cutoff = -1.8f; s.damping = 0.4f; s.filterMotion = 1.2f; s.tracking = 0.3f;
+      s.organ = { 1.0f, 0.9f, 0.1f, 0, 0, 0, 0, 0 }; s.air = 0.3f; s.crackle = 0.10f; blooming (s, 0.25f, 0.09f); fx (s, 0.3f, 3.0f, 0.1f, 0.35f, 1.5f, 0); }
+
+    { auto& s = all[54]; analog (s, 0.2f, 0, 0.3f, 0.3f); s.ensemble = 0.35f; s.detune = 11; mix (s, 0.7f); s.cutoff = -0.5f; s.air = 0.35f; s.filterMotion = 0.8f; blooming (s, 0.9f, 0.07f);
+      s.organ = { 0.5f, 1.0f, 0.4f, 0, 0.15f, 0, 0, 0 }; fx (s, 0.6f, 3.5f, 0.15f, 0.45f, 2.6f, 0.2f); }
+    { auto& s = all[55]; analog (s, 0, 0, 0.45f, 0); s.bell = 0.6f; s.bellIndex = 0.10f; s.tine = 0.012f; mix (s, 0.7f); s.cutoff = 0.8f; blooming (s, 0.9f, 0.23f);
+      s.organ = { 0, 1.0f, 0.2f, 0, 0.5f, 0, 0, 0.3f }; fx (s, 0.3f, 2.4f, 0.5f, 0.6f, 2.6f, 0.35f); }
+    { auto& s = all[56]; analog (s, 0, 0, 0.4f, 0.3f); s.ensemble = 0.2f; mix (s, 0.55f); s.air = 0.4f; s.cutoff = 0.1f; s.damping = 0.7f; vowel (s, 0.35f, 700, 2400, 0.6f);
+      s.organ = { 0, 1.0f, 0.7f, 0.2f, 0.4f, 0, 0.15f, 0.3f }; s.swell = 0.4f; blooming (s, 0.4f, 0.05f); fx (s, 0.7f, 3.4f, 0.1f, 0.45f, 2.8f, 0.45f); }
+    { auto& s = all[57]; analog (s, 0.3f, 0, 0.4f, 0); mix (s, 0.35f); s.cutoff = -0.8f; s.organ = { 1.0f, 1.0f, 0.5f, 0.6f, 0.4f, 0.1f, 0.4f, 0.2f }; phased (s, 0.35f, 0.05f); blooming (s, 0.3f, 0.06f);
+      fx (s, 0.4f, 2.6f, 0, 0.4f, 3.0f, 0.2f); }
+
+    { auto& s = all[58]; analog (s, 0, 0, 0.8f, 0.4f); mix (s, 0.85f); s.cutoff = -1.0f; s.damping = 1.6f; s.bell = 0.2f; s.fm1 = 0.06f; s.organ = { 0.35f, 1.0f, 0.08f, 0, 0, 0, 0, 0 };
+      blooming (s, 0.2f, 0.2f); fx (s, 0.15f, 1.6f, 0.08f, 0.3f, 1.4f, 0); }
+    { auto& s = all[59]; analog (s, 0, 0, 0.7f, 0); mix (s, 0.92f); resonant (s, 0.45f, 2.2f, 0.8f); s.cutoff = -0.6f; s.damping = 1.2f; blooming (s, 0.55f, 0.35f);
+      s.organ = { 0.2f, 1.0f, 0, 0, 0, 0, 0, 0 }; fx (s, 0.35f, 2.8f, 0.25f, 0.45f, 1.8f, 0); }
+    { auto& s = all[60]; analog (s, 0.1f, 0, 0.4f, 0.6f); mix (s, 0.8f); s.cutoff = -1.6f; s.damping = 1.5f; s.air = 0.7f; s.organ = { 0.3f, 1.0f, 0.15f, 0, 0, 0, 0, 0 }; s.swell = 0.2f; s.wobble = 5;
+      fx (s, 0.8f, 3.2f, 0, 0.4f, 1.8f, 0); }
+
+    { auto& s = all[61]; analog (s, 0.15f, 0, 0.3f, 0); mix (s, 0.92f); resonant (s, 0.6f, 9.0f, 0.5f); s.cutoff = 1.6f; s.organ = { 0, 1.0f, 0.2f, 0.2f, 0, 0.2f, 0, 0.4f }; s.air = 0.10f;
+      fx (s, 0.45f, 1.8f, 0.2f, 0.45f, 1.8f, 0.15f); }
+    { auto& s = all[62]; analog (s, 0.2f, 0.9f, 0, 0); mix (s, 0.95f); s.width = 0.25f; s.widthMotion = 0.15f; s.cutoff = 1.1f; s.damping = 0.7f; phased (s, 1.0f, 0.27f); fx (s, 0, 1.5f, 0.15f, 0.4f, 1.2f, 0); }
+    { auto& s = all[63]; analog (s, 0.35f, 0, 0, 0); s.ensemble = 0.3f; mix (s, 0.9f); resonant (s, 0.5f, 5.0f, 1.2f); s.fold = 0.35f; s.cutoff = 1.0f; s.damping = 0.6f; s.organ = { 0.2f, 1.0f, 0.3f, 0.5f, 0, 0.4f, 0, 0 };
+      fx (s, 0.25f, 1.4f, 0.12f, 0.35f, 1.2f, 0); }
+
+    { auto& s = all[64]; analog (s, 0, 0, 0.4f, 0.4f); s.ensemble = 0.15f; mix (s, 0.75f); s.cutoff = -1.0f; s.crackle = 0.9f; s.hiss = 0.045f; s.wobble = 14; blooming (s, 0.6f, 0.11f); s.crush = 0.3f;
+      s.organ = { 0.2f, 1.0f, 0.3f, 0, 0.15f, 0, 0, 0 }; fx (s, 0.3f, 2.0f, 0.2f, 0.45f, 2.0f, 0); }
+    { auto& s = all[65]; analog (s, 0.6f, 0, 0.2f, 0); mix (s, 0.85f); s.cutoff = -1.2f; s.damping = 0.5f; s.fold = 0.5f; s.air = 0.35f; s.tremolo = 0.5f; s.tremoloHz = 7.5f; blooming (s, 0.7f, 1.6f);
+      s.organ = { 1.0f, 0.7f, 0, 0.2f, 0, 0, 0, 0 }; phased (s, 0.5f, 0.06f); fx (s, 0, 2.0f, 0.15f, 0.4f, 1.4f, 0); }
+    { auto& s = all[66]; analog (s, 0.5f, 0.3f, 0, 0); mix (s, 0.75f); s.cutoff = 0.4f; s.crush = 0.85f; vowel (s, 0.95f, 850, 1700, 0.35f); s.hiss = 0.050f; s.crackle = 0.25f; s.wobble = 16;
+      s.organ = { 0, 1.0f, 0.4f, 0.3f, 0.2f, 0, 0, 0 }; fx (s, 0.15f, 1.5f, 0.25f, 0.45f, 1.7f, 0); }
+
+    { auto& s = all[67]; analog (s, 0.8f, 0.2f, 0, 0); mix (s, 0.95f); s.cutoff = 0.7f; vowel (s, 1.0f, 520, 1300, 1.3f); s.vibrato = 4; s.swell = 0.2f; fx (s, 0.45f, 2.4f, 0.15f, 0.45f, 1.8f, 0); }
+    { auto& s = all[68]; analog (s, 0.3f, 0, 0.2f, 0.4f); mix (s, 0.85f); s.cutoff = -0.4f; s.tracking = 0.3f; blooming (s, 1.0f, 0.9f); s.organ = { 0.3f, 1.0f, 0.3f, 0, 0, 0, 0, 0 };
+      fx (s, 0.3f, 2.2f, 0.35f, 0.5f, 1.8f, 0); }
+    { auto& s = all[69]; analog (s, 0, 0, 0.3f, 0); mix (s, 0.92f); resonant (s, 0.55f, 5.5f, 1.4f); s.bell = 0.35f; s.bellIndex = 0.12f; s.cutoff = 0.9f; phased (s, 0.8f, 0.13f); s.swell = 0.25f;
+      s.organ = { 0, 1.0f, 0, 0, 0.2f, 0, 0, 0.3f }; fx (s, 0.4f, 2.6f, 0.3f, 0.5f, 2.0f, 0.25f); }
+    { auto& s = all[70]; analog (s, 0, 0, 0.3f, 0.2f); s.bell = 0.6f; s.bellIndex = 0.18f; s.fm1 = 0.05f; mix (s, 0.88f); s.cutoff = 0.5f; blooming (s, 1.0f, 0.55f); s.crackle = 0.15f; s.wobble = 4;
+      s.organ = { 0, 1.0f, 0, 0.15f, 0.2f, 0, 0, 0.2f }; fx (s, 0.15f, 2.0f, 0.5f, 0.55f, 1.8f, 0); }
+
     // égalisation mesurée en LUFS sur un accord de quatre notes
     constexpr float trims[kNumSounds] { 1.0f, 0.65f, 0.60f, 0.85f, 0.89f, 0.69f, 0.52f, 1.28f, 0.85f, 1.06f, 0.645f, 0.745f,
                                              0.847f, 0.774f, 0.657f, 0.847f, 0.796f, 0.827f, 0.903f, 0.762f,
                                              1.003f, 0.643f, 0.707f, 1.616f, 1.106f, 0.739f, 0.851f, 1.018f,
                                              0.943f, 0.619f, 0.838f, 1.317f, 0.794f, 0.705f, 1.326f, 0.561f,
-                                             0.878f, 1.294f, 0.60f, 0.57f, 1.066f, 0.807f };
+                                             0.878f, 1.294f, 0.60f, 0.57f, 1.066f, 0.807f, 1.070f, 0.878f,
+                                             1.163f, 0.821f, 0.887f, 1.35f, 0.84f, 0.876f, 1.75f, 0.898f,
+                                             1.337f, 1.212f, 1.35f, 0.844f, 1.205f, 1.75f, 0.724f, 1.213f,
+                                             0.865f, 1.05f, 0.892f, 0.723f, 0.95f, 1.75f, 2.40f, 1.079f,
+                                             1.80f, 1.119f, 0.927f };
     for (size_t i = 0; i < all.size(); ++i) all[i].trim = trims[i];
     return all;
 }

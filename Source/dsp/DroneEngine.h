@@ -46,7 +46,7 @@ public:
             panL[(size_t) i] = (float) (std::cos (angle) * std::sqrt (2.0));
             panR[(size_t) i] = (float) (std::sin (angle) * std::sqrt (2.0));
         }
-        decL.reset(); decR.reset(); chorus.prepare (sr); crusher.prepare (sr); tremolo.prepare (sr); delay.prepare (sr); shimmer.prepare (sr);
+        decL.reset(); decR.reset(); chorus.prepare (sr); crusher.prepare (sr); tremolo.prepare (sr); phaser.prepare (sr); delay.prepare (sr); shimmer.prepare (sr);
         formant.prepare (sr); formant.setFrequencies (sound.formantA, sound.formantB); shimmerFeed = 0;
         reverb.prepare (sr); limiter.prepare (sr);
         for (auto* r : { &master, &space, &warmth, &brightness, &drift }) r->prepare (sr, 0.03);
@@ -81,7 +81,7 @@ public:
 
         for (int n = 0; n < numSamples; ++n)
         {
-                        if (--morphCounter < 0) { morphCounter = morphInterval - 1; advanceMorph(); updateTape(); }
+            if (--morphCounter < 0) { morphCounter = morphInterval - 1; advanceMorph(); updateVowel(); updateTape(); }
             const Timbre t { warmth.next(), brightness.next(), drift.next(), tapePitch };
             float l = 0, r = 0;
             for (int o = 0; o < factor; ++o)
@@ -105,6 +105,7 @@ public:
             crusher.process (l, r, sound.crush);
             formant.process (l, r, sound.formant);
             tremolo.process (l, r, sound.tremolo, sound.tremoloHz, sine);
+            phaser.process (l, r, sound.phaser, sound.phaserHz, sine);
             chorus.process (l, r, sound.chorus, sound.chorusDepth, sine);
             delay.process (l, r, sound.delay, sound.delayFeedback);
 
@@ -132,6 +133,15 @@ private:
         const float x = 1.0f - (float) morphLeft / (float) morphLength;
         Sound::forEach (sound, fromSound, to, [x] (float a, float b) { return a + (b - a) * x; });
         formant.setFrequencies (sound.formantA, sound.formantB);
+    }
+
+    // La voyelle se déplace lentement : les deux résonances montent et descendent en sens contraire.
+    void updateVowel() noexcept
+    {
+        vowel += 0.11 * morphInterval / sr; if (vowel >= 1.0) vowel -= 1.0;
+        if (sound.formant <= 0.0f || sound.formantMotion <= 0.0f) return;
+        const float m = sound.formantMotion * 0.5f * (0.7f * sine (vowel) + 0.3f * sine (3.0 * vowel));
+        formant.setFrequencies (sound.formantA * std::exp2 (m), sound.formantB * std::exp2 (-0.6f * m));
     }
 
     // Bande usée (pleurage lent) et vibrato, communs à toutes les voix.
@@ -168,6 +178,8 @@ private:
     Crusher crusher;
     Formant formant;
     Tremolo tremolo;
+    Phaser phaser;
+    double vowel = 0;
     PingPongDelay delay;
     Shimmer shimmer;
     double tape[4] {};

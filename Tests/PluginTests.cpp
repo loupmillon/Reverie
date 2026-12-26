@@ -17,6 +17,12 @@ int main (int argc, char** argv)
     juce::MidiBuffer midi;
     const auto run = [&] (int blocks) { float peak = 0; for (int i = 0; i < blocks; ++i) { a.processBlock (buffer, midi); peak = juce::jmax (peak, buffer.getMagnitude (0, 512)); } return peak; };
 
+    {
+        using L = reverie::BendLever;
+        check (L::magnetised (95) == 100 && L::magnetised (105) == 100 && L::magnetised (-96) == -100 && L::magnetised (196) == 200
+               && L::magnetised (3) == 0 && L::magnetised (94) == 94 && L::magnetised (106) == 106 && L::magnetised (-50) == -50,
+               "leviers aimantes a 5 cents de 0, 100 et 200, libres ailleurs");
+    }
     check (a.getParameters().size() == 50, "50 parametres exposes");
     check (run (50) == 0.0f, "chargement silencieux");
     a.state.getParameter ("note_01_gain")->setValueNotifyingHost (0.8f);

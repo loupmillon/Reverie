@@ -71,6 +71,40 @@ private:
     double sr = 48000, phase = 0;
 };
 
+// Phaser à six étages, balayage décalé entre gauche et droite.
+class Phaser
+{
+public:
+    void prepare (double sampleRate) { sr = sampleRate; for (auto& c : z) for (auto& v : c) v = 0; last[0] = last[1] = 0; }
+    void process (float& l, float& r, float mix, float hz, const SineTable& sine) noexcept
+    {
+        phase += hz / sr; if (phase >= 1.0) phase -= 1.0;
+        if (mix <= 0.0f) return;
+        if (--counter < 0)
+        {
+            counter = 15;
+            for (int c = 0; c < 2; ++c)
+            {
+                const double centre = 640.0 * std::pow (2.0, 1.5 * (double) sine (phase + 0.18 * c));
+                const float g = (float) std::tan (kPi * centre / sr);
+                coef[c] = (g - 1.0f) / (g + 1.0f);
+            }
+        }
+        float* io[2] { &l, &r };
+        for (int c = 0; c < 2; ++c)
+        {
+            float x = *io[c] + 0.35f * last[c];
+            for (auto& s : z[c]) { const float y = coef[c] * x + s; s = flush (x - coef[c] * y); x = y; }
+            last[c] = x;
+            *io[c] += 0.5f * mix * (x - *io[c]);
+        }
+    }
+private:
+    double sr = 48000, phase = 0;
+    int counter = 0;
+    float z[2][6] {}, last[2] {}, coef[2] { -0.9f, -0.9f };
+};
+
 // Écho croisé gauche / droite, assombri à chaque répétition.
 class PingPongDelay
 {
