@@ -1,0 +1,14 @@
+name: Build Windows VST3
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: ./build.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Reverie-VST3-win64
+          path: build/Reverie_artefacts/Release/VST3/
