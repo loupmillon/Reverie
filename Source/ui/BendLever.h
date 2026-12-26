@@ -5,11 +5,17 @@
 namespace reverie
 {
 // Levier de pitch bend façon sélecteur de micros de Stratocaster : plaque, fente, cinq crans, embout crème.
-// Il revient seul au centre quand on le lâche.
+// Il reste où on le laisse. Les crans 0, ±100 et ±200 cents l'aimantent à 5 cents près ; Shift : réglage fin, sans aimant.
 class BendLever final : public juce::Component
 {
 public:
-    static constexpr bool springsBack = true; // false : le levier reste où on le laisse
+    static constexpr float notch = 100.0f, pull = 5.0f; // écart entre les crans et portée de l'aimant, en cents
+
+    static float magnetised (float cents)
+    {
+        const float nearest = notch * std::round (cents / notch);
+        return std::abs (cents - nearest) <= pull ? nearest : cents;
+    }
 
     explicit BendLever (juce::RangedAudioParameter& p)
         : parameter (p),
@@ -22,53 +28,35 @@ public:
 
     ~BendLever() override
     {
-        if (dragging) release(); // interface fermée pendant un geste
+        if (dragging) attachment.endGesture(); // interface fermée pendant un geste
     }
 
     std::function<void (const juce::String&)> onReadout; // texte à afficher, vide quand la souris s'en va
 
     void paint (juce::Graphics& g) override
     {
-        const auto area = getLocalBounds().toFloat();
-        const float cx = area.getCentreX(), cy = area.getCentreY(), y = cy - cents / limit * travel();
+        const auto c = getLocalBounds().toFloat().getCentre();
+        assets::draw (g, plate, c);
 
-        // plaque et ses deux vis
-        const auto plate = area.reduced (3.0f, 0.5f);
-        g.setGradientFill ({ juce::Colour (0xff403b35), cx, plate.getY(), juce::Colour (0xff1f1c19), cx, plate.getBottom(), false });
-        g.fillRoundedRectangle (plate, 4.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRoundedRectangle (plate, 4.0f, 1.0f);
-        for (float v : { plate.getY() + 5.0f, plate.getBottom() - 5.0f })
-        {
-            g.setColour (juce::Colour (0xffa09a8e)); g.fillEllipse (cx - 2.5f, v - 2.5f, 5, 5);
-            g.setColour (colours::black);            g.drawLine (cx - 1.5f, v - 1.0f, cx + 1.5f, v + 1.0f, 0.9f);
-        }
-
-        // cinq crans, puis la fente
+        // cinq crans gravés ; celui où le levier est posé s'allume
         for (int i = -2; i <= 2; ++i)
         {
-            const float v = cy - 0.5f * (float) i * travel();
-            g.setColour (i == 0 ? colours::amber : colours::dim);
-            g.drawLine (plate.getX() + 1.5f, v, plate.getX() + 4.5f, v, 1.0f);
-            g.drawLine (plate.getRight() - 4.5f, v, plate.getRight() - 1.5f, v, 1.0f);
+            const float v = c.y - 0.5f * (float) i * travel;
+            const bool here = std::abs (cents - notch * (float) i) < 0.05f;
+            g.setColour (here && i != 0 ? colours::amber : colours::text.withAlpha (i == 0 ? 0.75f : 0.40f));
+            for (float side : { -1.0f, 1.0f }) g.drawLine (c.x + side * 4.8f, v, c.x + side * 8.0f, v, 1.0f);
         }
-        g.setColour (juce::Colours::black);
-        g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, 2 * travel() + 6.0f).withCentre ({ cx, cy }), 2.0f);
+        const float y = c.y - cents / limit * travel;
         if (std::abs (cents) > 0.05f)
         {
-            g.setColour (colours::amber);
-            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (cx - 1.5f, juce::jmin (cy, y), cx + 1.5f, juce::jmax (cy, y)));
+            const auto bar = juce::Rectangle<float>::leftTopRightBottom (c.x - 1.0f, juce::jmin (c.y, y), c.x + 1.0f, juce::jmax (c.y, y));
+            g.setColour (colours::amber.withAlpha (0.22f)); g.fillRoundedRectangle (bar.expanded (1.5f, 0), 2.0f);
+            g.setColour (colours::amber);                   g.fillRect (bar);
         }
-
-        // embout
-        const auto tip = juce::Rectangle<float> (14.0f, 11.0f).withCentre ({ cx, y });
-        g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (tip.translated (0, 2.0f).expanded (0.5f), 4.0f);
-        const auto cream = isMouseOverOrDragging() ? colours::ivory.brighter (0.4f) : colours::ivory;
-        g.setGradientFill ({ cream, cx, tip.getY(), cream.darker (0.45f), cx, tip.getBottom(), false });
-        g.fillRoundedRectangle (tip, 4.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.45f));
-        g.drawLine (cx - 4, y, cx + 4, y, 1.0f);
-        g.drawRoundedRectangle (tip, 4.0f, 0.8f);
+        assets::draw (g, tip, { c.x, y + 3.0f }); // la tête, plus haute que la plaque, est vue décalée vers le haut
     }
+
+    bool hitTest (int x, int y) override { return getLocalBounds().reduced (6, 7).contains (x, y); }
 
     void mouseEnter (const juce::MouseEvent&) override { report(); }
     void mouseExit  (const juce::MouseEvent&) override { report(); }
@@ -76,25 +64,34 @@ public:
     {
         lastY = e.position.y; raw = cents;
         dragging = true;
+        e.source.enableUnboundedMouseMovement (true);
         attachment.beginGesture();
         report();
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        raw += (lastY - e.position.y) * limit / travel() * (e.mods.isShiftDown() ? 0.1f : 1.0f);
+        const bool fine = e.mods.isShiftDown();
+        raw = juce::jlimit (-limit, limit, raw + (lastY - e.position.y) * (fine ? 0.25f : 2.0f));
         lastY = e.position.y;
-        attachment.setValueAsPartOfGesture (juce::jlimit (-limit, limit, raw)); // raw non borné : l'embout reste sous la souris
+        attachment.setValueAsPartOfGesture (fine ? raw : magnetised (raw));
     }
-    void mouseUp (const juce::MouseEvent&) override { release(); report(); }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        e.source.enableUnboundedMouseMovement (false);
+        dragging = false;
+        attachment.endGesture();
+        report();
+    }
+    void mouseDoubleClick (const juce::MouseEvent&) override { attachment.setValueAsCompleteGesture (0.0f); }
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        const float d = (w.isReversed ? -w.deltaY : w.deltaY) * (e.mods.isShiftDown() ? 8.0f : 80.0f);
+        const float next = juce::jlimit (-limit, limit, cents + d);
+        attachment.setValueAsCompleteGesture (e.mods.isShiftDown() ? next : magnetised (next));
+    }
 
 private:
-    float travel() const { return (float) getHeight() * 0.5f - 17.0f; } // course du centre à une extrémité
-    void release()
-    {
-        dragging = false;
-        if (springsBack) attachment.setValueAsPartOfGesture (0.0f); // le moteur lisse le retour
-        attachment.endGesture();
-    }
+    static constexpr float travel = 23.0f; // course du centre à une extrémité
     void report()
     {
         if (onReadout) onReadout (isMouseOverOrDragging() ? parameter.getCurrentValueAsText() : juce::String());
@@ -102,6 +99,7 @@ private:
 
     juce::RangedAudioParameter& parameter;
     const float limit;
+    const juce::Image plate = assets::image ("lever_png"), tip = assets::image ("tip_png");
     float cents = 0, raw = 0, lastY = 0;
     bool dragging = false;
     juce::ParameterAttachment attachment;

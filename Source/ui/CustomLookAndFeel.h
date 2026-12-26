@@ -1,25 +1,18 @@
 #pragma once
 #include <JuceHeader.h>
+#include "Assets.h"
 
 namespace reverie
 {
 namespace colours
 {
-    const juce::Colour panel { 0xff100f0e }, panelLight { 0xff1d1b19 }, trace { 0xff5b4632 },
-                       ivory { 0xffe8e2d0 }, black { 0xff17181a }, amber { 0xffffab2e },
-                       text { 0xffd8d0bd }, dim { 0xff968d7c };
+    const juce::Colour ivory { 0xffe8e2d0 }, ink { 0xff1b1815 }, amber { 0xffffab2e },
+                       text { 0xffddd6c6 }, dim { 0xff9c9384 }, menu { 0xff161311 }, highlight { 0xff3d2f23 };
 }
 
-inline juce::Font technicalFont (float height, bool bold = false)
+inline juce::Font labelFont (float height, bool medium = false)
 {
-    return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), height,
-                                          bold ? juce::Font::bold : juce::Font::plain));
-}
-
-inline juce::Font labelFont (float height, bool bold = false)
-{
-    return juce::Font (juce::FontOptions (juce::Font::getDefaultSansSerifFontName(), height,
-                                          bold ? juce::Font::bold : juce::Font::plain)).withExtraKerningFactor (0.05f);
+    return juce::Font (juce::FontOptions (assets::typeface (medium)).withHeight (height)).withExtraKerningFactor (0.012f);
 }
 
 class CustomLookAndFeel final : public juce::LookAndFeel_V4
@@ -28,43 +21,26 @@ public:
     CustomLookAndFeel()
     {
         setColour (juce::ComboBox::textColourId, colours::text);
-        setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff15110e));
+        setColour (juce::PopupMenu::backgroundColourId, colours::menu);
         setColour (juce::PopupMenu::textColourId, colours::text);
-        setColour (juce::PopupMenu::headerTextColourId, colours::amber);
-        setColour (juce::PopupMenu::highlightedBackgroundColourId, colours::trace);
+        setColour (juce::PopupMenu::headerTextColourId, colours::dim);
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, colours::highlight);
         setColour (juce::PopupMenu::highlightedTextColourId, colours::ivory);
     }
-    void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
-    {
-        const auto r = b.getLocalBounds().toFloat().reduced (2.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillRoundedRectangle (r.translated (0, down ? 1.0f : 2.0f), 5.0f);
-        g.setGradientFill ({ juce::Colour (0xff2b2d2d), r.getX(), r.getY(), colours::black, r.getX(), r.getBottom(), false });
-        g.fillRoundedRectangle (r, 5.0f);
-        g.setColour (down ? colours::amber : colours::dim.withAlpha (over ? 0.9f : 0.5f));
-        g.drawRoundedRectangle (r, 5.0f, 1.0f);
-    }
-    void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool down) override
-    {
-        g.setColour (down ? colours::amber : colours::text);
-        g.setFont (labelFont (12.0f, true));
-        g.drawText (b.getButtonText(), b.getLocalBounds(), juce::Justification::centred);
-    }
 
-    void drawComboBox (juce::Graphics& g, int w, int h, bool down, int, int, int, int, juce::ComboBox& box) override
+    // Le logement du menu fait partie de l'image de la façade : seuls le texte et le chevron sont dessinés.
+    void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box) override
     {
-        const auto r = juce::Rectangle<float> ((float) w, (float) h).reduced (1.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (r, 4.0f);
-        g.setColour (down || box.isPopupActive() ? colours::amber : colours::dim.withAlpha (box.isMouseOver (true) ? 0.9f : 0.5f));
-        g.drawRoundedRectangle (r, 4.0f, 1.0f);
-        juce::Path arrow;
-        const float x = (float) w - 15.0f, y = (float) h * 0.5f;
-        arrow.addTriangle (x - 4, y - 2, x + 4, y - 2, x, y + 3);
-        g.setColour (colours::amber); g.fillPath (arrow);
+        juce::Path chevron;
+        const float x = (float) w - 14.0f, y = (float) h * 0.5f - 1.5f;
+        chevron.startNewSubPath (x - 4, y); chevron.lineTo (x, y + 4); chevron.lineTo (x + 4, y);
+        g.setColour (box.isPopupActive() || box.isMouseOver (true) ? colours::amber : colours::dim);
+        g.strokePath (chevron, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
-    juce::Font getComboBoxFont (juce::ComboBox&) override { return labelFont (14.0f, true); }
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return labelFont (15.5f, true); }
     void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
     {
-        label.setBounds (6, 1, box.getWidth() - 28, box.getHeight() - 2);
+        label.setBounds (5, 0, box.getWidth() - 28, box.getHeight());
         label.setFont (getComboBoxFont (box));
     }
     // Menu dessiné dans la fenêtre du plugin : il suit son échelle et ne passe pas derrière l'hôte.
@@ -72,6 +48,28 @@ public:
     {
         return LookAndFeel_V4::getOptionsForComboBoxPopupMenu (box, label).withParentComponent (box.getParentComponent());
     }
-    juce::Font getPopupMenuFont() override { return labelFont (14.0f); }
+    juce::Font getPopupMenuFont() override { return labelFont (14.5f); }
+    void getIdealPopupMenuItemSize (const juce::String& text, bool separator, int standard, int& w, int& h) override
+    {
+        LookAndFeel_V4::getIdealPopupMenuItemSize (text, separator, standard, w, h);
+        h = 24;
+    }
+    void drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& name) override
+    {
+        g.setFont (labelFont (12.5f, true));
+        g.setColour (colours::amber.withAlpha (0.85f));
+        g.drawText (name, area.reduced (12, 0).withTrimmedTop (3), juce::Justification::centredLeft);
+    }
+    void drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool separator, bool active, bool over, bool ticked, bool subMenu,
+                            const juce::String& text, const juce::String& shortcut, const juce::Drawable* icon, const juce::Colour* colour) override
+    {
+        if (separator || subMenu || icon != nullptr)
+            return LookAndFeel_V4::drawPopupMenuItem (g, area, separator, active, over, ticked, subMenu, text, shortcut, icon, colour);
+        if (over) { g.setColour (colours::highlight); g.fillRoundedRectangle (area.toFloat().reduced (3.0f, 1.0f), 3.0f); }
+        if (ticked) { g.setColour (colours::amber); g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ (float) area.getX() + 13.0f, area.toFloat().getCentreY() })); }
+        g.setColour (ticked || over ? colours::ivory : colours::text);
+        g.setFont (labelFont (14.5f, ticked));
+        g.drawText (text, area.withTrimmedLeft (22), juce::Justification::centredLeft);
+    }
 };
 }
