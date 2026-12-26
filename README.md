@@ -1,6 +1,6 @@
-# Reverie 1.2 — instrument drone microtonal (VST3)
+# Reverie 1.3 — instrument drone microtonal (VST3)
 
-28 sources permanentes : deux rangées de sept notes à une octave d'écart, sans doublon, chacune avec sa variante à +50 cents et un levier de pitch bend. 24 gammes (12 mineures naturelles, 12 majeures) et 12 sons.
+28 sources permanentes : deux rangées de sept notes à une octave d'écart, sans doublon, chacune avec sa variante à +50 cents et un levier de pitch bend. 24 gammes (12 mineures naturelles, 12 majeures), décalage d'octave et 42 sons.
 
 ## Compilation (Windows 10/11 x64)
 Prérequis : Visual Studio 2022 (charge « Développement Desktop en C++ », avec CMake), Git, connexion Internet à la première configuration (JUCE 8.0.9 est récupéré par CMake).
@@ -44,23 +44,32 @@ Fermer FL Studio, puis lancer `Reverie-X.Y.Z-Setup.exe` depuis la page Releases 
 | ALL OFF | Les 28 sources à zéro |
 | Levier | Pitch bend de la note, de -200 à +200 cents ; revient seul à 0 quand on le lâche (Shift : réglage fin) |
 | Menu GAMME | Change les notes ; chaque potard garde son degré et ses réglages |
-| Menu SON | Change le timbre, en fondu ; les réglages globaux restent en place |
+| OCTAVE -1 / +1 | Décale les deux rangées ensemble, de -2 à +3 octaves |
+| Menu SON | Change le timbre, en fondu ; les réglages globaux restent en place. La molette sur le menu fait défiler les sons |
 
-La tonique de la rangée grave est entre C3 et B3. La rangée aiguë reprend les sept mêmes notes une octave plus haut. Le levier n'agit pas sur la variante à +50 cents.
+L'écran montre la sortie audio et réagit au réglage touché, à la souris comme en automation.
+
+La tonique de la rangée grave est entre C3 et B3 quand OCTAVE est à 0. La rangée aiguë reprend les sept mêmes notes une octave plus haut. Le levier n'agit pas sur la variante à +50 cents.
 
 ## Sons
 | Famille | Sons |
 |---|---|
 | Origine | Reverie |
+| Keys | Tine fanée, Piano de verre, Anche cassette, Orgue 88, Feutre, Clavier opale, Lames de nuit, Célesta poussière |
+| Lead | Lead solaire, Ruban, Onde de minuit, Cuivre lent, Hautbois perdu, Lead horizon |
+| Analogique | Chorus d'hiver, Cordes fatiguées, Cire chaude, Velours rouge, Braise, Polysynthé 82 |
+| Planant | Nébuleuse, Aurore, Cathédrale, Boréal, Glacier, Océan lent, Constellation |
 | Rond | Velours, Flûte de brume, Abysses |
-| Tranchant | Rasoir, Néon (chorus), Fil de fer |
-| Planant | Nébuleuse, Aurore, Cathédrale (tous avec chorus) |
-| Créatif | Carillon, Méduse (avec chorus) |
+| Tranchant | Rasoir, Néon, Fil de fer |
+| Texture | Poussière, Souffle, Cassette, Circuit plié, Essaim, Voix de synthèse |
+| Créatif | Carillon, Méduse |
 
-Rasoir et Nébuleuse mélangent des scies désaccordées d'environ 9 cents de part et d'autre de la note ; la hauteur centrale ne bouge pas.
+Chaque son règle aussi ses effets : chorus, delay ping-pong, shimmer et dosage de la réverbération, que SPACE multiplie. Les keys sont le corps tenu d'un clavier, sans attaque, puisqu'il n'y a ni MIDI ni enveloppe.
+
+Rasoir, Nébuleuse et plusieurs sons de la 1.3 mélangent des scies désaccordées de part et d'autre de la note (9 à 28 cents) ; la hauteur centrale ne bouge pas. Les sons « bande usée » y ajoutent un léger flottement de hauteur.
 
 ## Automation et contrôleurs
-49 paramètres exposés. Identifiants : `note_XX_gain`, `note_XX_micro_gain` et `note_XX_bend` (XX de 01 à 07 : « Grave », de 09 à 15 : « Aigu »), `master_gain`, `space`, `warmth`, `brightness`, `drift`, `scale`, `sound`.
+50 paramètres exposés. Identifiants : `note_XX_gain`, `note_XX_micro_gain` et `note_XX_bend` (XX de 01 à 07 : « Grave », de 09 à 15 : « Aigu »), `master_gain`, `space`, `warmth`, `brightness`, `drift`, `scale`, `sound`, `octave`.
 Un projet enregistré avec la 1.0 se rouvre avec les mêmes notes. L'automation des anciens numéros 08 et 16 n'est pas reprise.
 Dans FL Studio, clic droit sur le paramètre dans le wrapper (ou Tools > Last tweaked) > Link to controller.
 L'entrée MIDI est déclarée mais ignorée pour l'instant.
@@ -71,12 +80,15 @@ L'entrée MIDI est déclarée mais ignorée pour l'instant.
 | Source/dsp/MicrotonalScale.h | Gammes, notes, intervalle microtonal |
 | Source/dsp/Sounds.h | Sons préfaits |
 | Source/dsp/Chorus.h | Chorus stéréo |
+| Source/dsp/Effects.h | Formants, réduction de bits, trémolo, delay ping-pong, shimmer |
 | Source/dsp/DroneVoice.h | Couches analogique et orgue, saturation |
 | Source/dsp/OrganicDrift.h | Modulations lentes |
 | Source/dsp/DroneEngine.h | Mixage, suréchantillonnage x2 (sous 80 kHz), globaux |
 | Source/dsp/Decimator.h | Filtre de décimation |
 | Source/dsp/StereoReverb.h | Réverbération (6 s, pré-délai 25 ms) |
 | Source/dsp/OutputProtection.h | Limiteur -1 dBFS, anticipation 2 ms |
+| Source/ScopeBuffer.h, ui/Screen.h | Sortie audio lue par l'écran, forme d'onde et animations |
+| Source/ui/Wood.h | Bois dessiné par calcul |
 | Source/Plugin*, ParameterLayout.h, ui/ | JUCE, paramètres, interface |
 
 Ajouter une gamme ou un son : à la fin de `kScales` ou `kSounds` seulement, sinon les projets existants changent.

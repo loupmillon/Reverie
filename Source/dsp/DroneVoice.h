@@ -4,7 +4,7 @@
 
 namespace reverie
 {
-struct Timbre { float warmth = 0.35f, brightness = 0.5f, drift = 0.5f; };
+struct Timbre { float warmth = 0.35f, brightness = 0.5f, drift = 0.5f, pitch = 0; }; // pitch : cents, commun à toutes les voix
 
 // Une source permanente : couche analogique + couche orgue + saturation.
 class DroneVoice
@@ -61,7 +61,7 @@ public:
 
         phase += increment;
         if (phase >= 2.0) phase -= 2.0;
-        sidePhase[0] += increment * detuneUp;   if (sidePhase[0] >= 1.0) sidePhase[0] -= 1.0;
+        sidePhase[0] += increment * detuneUp;  if (sidePhase[0] >= 1.0) sidePhase[0] -= 1.0;
         sidePhase[1] += increment * detuneDown; if (sidePhase[1] >= 1.0) sidePhase[1] -= 1.0;
 
         if (gain.silent()) { ic1 = ic2 = 0.0f; stale = true; return 0.0f; } // la phase continue
@@ -78,7 +78,14 @@ public:
         if (s.triangle > 0.0f) analog += s.triangle * (float) (4.0 * std::abs (p < 0.75 ? p - 0.25 : p - 1.25) - 1.0) * -1.0f;
         if (s.ensemble > 0.0f)
             for (const double q : sidePhase) analog += 0.6f * s.ensemble * ((float) (2.0 * q - 1.0) - polyBlep (q, dt));
-        if (s.bell > 0.0f) analog += s.bell * sine (p + 4.0 + (double) (s.bellIndex * sine (3.5 * phase)));
+        if (s.bell > 0.0f)
+        {
+            float m = bellIndex * sine (3.5 * phase);
+            if (s.fm1 > 0.0f)  m += s.fm1 * sine (p);
+            if (s.fm2 > 0.0f)  m += s.fm2 * sine (2.0 * p);
+            if (tineIndex > 0.0f) m += tineIndex * sine (14.0 * p);
+            analog += s.bell * sine (p + 4.0 + (double) m);
+        }
         if (s.air > 0.0f)  analog += s.air * noise.next();
 
         // passe-bas TPT 12 dB/octave
@@ -90,6 +97,13 @@ public:
 
         float x = s.analogMix * v2 + s.organMix * organ (sine) * organNorm;
         if (s.fold > 0.0f) x += s.fold * (sine (0.6 * (double) x + 16.0) - x);
+        if (s.hiss > 0.0f) x += s.hiss * noise.next();
+        if (s.crackle > 0.0f)
+        {
+            if (noise.next() > 1.0f - crackleOdds) spark = noise.next();
+            spark = flush (spark * 0.96f);
+            x += s.crackle * spark;
+        }
         const float y = (std::tanh (drive * (x + bias)) - biasOut) * satNorm;
         return y * amp * gain.next();
     }
@@ -126,7 +140,7 @@ private:
         tone  = toneDrift.advance (seconds, sine);
 
         if (glideLeft > 0) hz = --glideLeft == 0 ? targetHz : hz * glideRatio;
-        increment = hz * std::pow (2.0, (double) (2.0f * t.drift * pitch + bend.next()) / 1200.0) / rate;
+        increment = hz * std::pow (2.0, (double) (2.0f * t.drift * pitch + bend.next() + t.pitch) / 1200.0) / rate;
         stale = true;
     }
 
@@ -137,10 +151,18 @@ private:
         amp = (1.0f + 0.05f * d * level) * (1.0f + s.swell * pw) * s.trim;
         width = std::clamp ((double) s.width + (double) s.widthMotion * (double) pw * (0.3 + 0.7 * d), 0.05, 0.95);
 
-        const double cutoff = std::min (600.0 * std::pow (2.0, 4.0 * t.brightness + s.cutoff) * (1.0 + 0.12 * d * tone),
+        const double cutoff = std::min (600.0 * std::pow (2.0, 4.0 * t.brightness + s.cutoff + s.filterMotion * level
+                                                         + s.tracking * std::log2 (hz / 220.0)) * (1.0 + 0.12 * d * tone),
                                         nyquistLimit);
         const float g = (float) std::tan (kPi * cutoff / rate);
         a1 = 1.0f / (1.0f + g * (g + s.damping)); a2 = g * a1; a3 = g * a2;
+
+        const double cents = s.detune / 1200.0;
+        detuneUp = std::pow (2.0, cents); detuneDown = 1.0 / detuneUp;
+        // la modulation s'efface quand ses harmoniques approchent de la limite
+        bellIndex = s.bellIndex * (float) std::clamp (1.5 - 7.0 * hz / nyquistLimit, 0.0, 1.0);
+        tineIndex = s.tine * (float) std::clamp (1.5 - 14.0 * hz / nyquistLimit, 0.0, 1.0);
+        crackleOdds = (float) (10.0 / rate);
 
         float sum = 0.0f;
         activePartials = 0;
@@ -163,14 +185,13 @@ private:
     }
 
     static constexpr double ratios[numPartials] { 0.5, 1, 2, 3, 4, 5, 6, 8 };
-    static constexpr double detuneUp = 1.0052, detuneDown = 0.99483; // environ +/- 9 cents
     static constexpr float  bias = 0.12f;
 
     double rate = 96000, nyquistLimit = 20000, hz = 220, phase = 0, increment = 0, width = 0.46;
-    double targetHz = 220, glideRatio = 1, sidePhase[2] {};
+    double targetHz = 220, glideRatio = 1, sidePhase[2] {}, detuneUp = 1.0052, detuneDown = 0.99483;
     int glideLeft = 0;
     float offsetCos[numPartials] {}, offsetSin[numPartials] {}, partialAmp[numPartials] {};
-    float level = 0, pw = 0, tone = 0;
+    float level = 0, pw = 0, tone = 0, bellIndex = 0, tineIndex = 0, crackleOdds = 0, spark = 0;
     int activePartials = 0, counter = 0;
     bool started = false, stale = true;
     Random noise;

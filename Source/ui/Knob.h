@@ -59,7 +59,7 @@ public:
             .drawForPath (g, disc);
 
         const juce::Colour base = style == Style::ivory ? colours::ivory
-                                : style == Style::black ? colours::black : juce::Colour (0xff34383a);
+                                : style == Style::black ? colours::black : juce::Colour (0xff2a2826);
         g.setGradientFill ({ base.brighter (0.25f), c.x - radius * 0.6f, body.getY(),
                              base.darker (0.35f), c.x + radius * 0.4f, body.getBottom(), false });
         g.fillEllipse (body);
@@ -67,12 +67,18 @@ public:
         const auto cap = body.reduced (radius * 0.2f);
         g.setGradientFill ({ base.darker (0.12f), c.x, cap.getY(), base.brighter (0.1f), c.x, cap.getBottom(), false });
         g.fillEllipse (cap);
+        if (style == Style::small) // capuchon d'aluminium brossé
+        {
+            const auto metal = body.reduced (radius * 0.42f);
+            g.setGradientFill ({ juce::Colour (0xffb9b5ac), metal.getX(), metal.getY(), juce::Colour (0xff5f5b54), metal.getRight(), metal.getBottom(), false });
+            g.fillEllipse (metal);
+        }
 
         // repère : même angle que le bout de l'arc
         const float angle = start + (end - start) * value;
         const juce::Point<float> dir (std::sin (angle), -std::cos (angle));
         g.setColour (style == Style::ivory ? colours::black : colours::ivory);
-        g.drawLine ({ c + dir * (radius * 0.55f), c + dir * (radius * 0.9f) }, 2.5f);
+        g.drawLine ({ c + dir * (radius * (style == Style::small ? 0.62f : 0.55f)), c + dir * (radius * 0.95f) }, 2.5f);
 
         if (isMouseOverOrDragging() || readout.isNotEmpty())
         {
