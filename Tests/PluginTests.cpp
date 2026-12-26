@@ -17,13 +17,13 @@ int main (int argc, char** argv)
     juce::MidiBuffer midi;
     const auto run = [&] (int blocks) { float peak = 0; for (int i = 0; i < blocks; ++i) { a.processBlock (buffer, midi); peak = juce::jmax (peak, buffer.getMagnitude (0, 512)); } return peak; };
 
-    check (a.getParameters().size() == 21, "21 parametres exposes");
+    check (a.getParameters().size() == 49, "49 parametres exposes");
     check (run (50) == 0.0f, "chargement silencieux");
     a.state.getParameter ("note_01_gain")->setValueNotifyingHost (0.8f);
     check (run (50) > 0.01f, "son sans MIDI ni transport");
 
     for (int i = 0; i < a.getParameters().size(); ++i)
-        a.getParameters()[i]->setValueNotifyingHost (0.1f + 0.035f * (float) i);
+        a.getParameters()[i]->setValueNotifyingHost (0.05f + 0.019f * (float) i);
     juce::MemoryBlock data;
     a.getStateInformation (data);
     ReverieProcessor b;
@@ -31,7 +31,28 @@ int main (int argc, char** argv)
     bool same = true;
     for (int i = 0; i < a.getParameters().size(); ++i)
         same = same && std::abs (a.getParameters()[i]->getValue() - b.getParameters()[i]->getValue()) < 1.0e-5f;
-    check (same, "sauvegarde et restauration des 21 parametres");
+    check (same, "sauvegarde et restauration des 49 parametres");
+
+    // Projet enregistré avec la 1.0 : huit notes, D4 portant le numéro 08
+    {
+        juce::ValueTree old ("REVERIE");
+        const auto put = [&old] (const juce::String& id, double v)
+        {
+            old.appendChild (juce::ValueTree ("PARAM", { { "id", id }, { "value", v } }), nullptr);
+        };
+        put ("note_01_gain", 0.7); put ("note_08_gain", 0.6); put ("note_08_micro_gain", 0.4); put ("space", 0.9);
+        juce::MemoryBlock block;
+        juce::AudioProcessor::copyXmlToBinary (*old.createXml(), block);
+        ReverieProcessor c;
+        c.state.getParameter ("scale")->setValueNotifyingHost (1.0f);
+        c.state.getParameter ("note_01_bend")->setValueNotifyingHost (1.0f);
+        c.setStateInformation (block.getData(), (int) block.getSize());
+        const auto is = [&c] (const char* id, float v) { return std::abs (c.state.getRawParameterValue (id)->load() - v) < 1.0e-4f; };
+        check (is ("note_01_gain", 0.7f) && is ("note_09_gain", 0.6f) && is ("note_09_micro_gain", 0.4f) && is ("space", 0.9f)
+               && is ("note_02_gain", 0) && is ("note_10_gain", 0) && is ("note_01_bend", 0)
+               && is ("scale", (float) reverie::kDefaultScale) && is ("sound", 0),
+               "un projet 1.0 se rouvre avec les memes notes, en re mineur, son Reverie");
+    }
 
     { std::unique_ptr<juce::AudioProcessorEditor> editor (b.createEditor()); }
     check (run (20) > 0.01f, "audio apres fermeture d'interface");

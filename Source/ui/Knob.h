@@ -4,19 +4,34 @@
 
 namespace reverie
 {
-// Encodeur sans butée : glissement relatif, valeur bornée, aucun rebouclage.
-class EndlessKnob final : public juce::Component
+// Potard à butées : le repère suit le bout de l'arc orange, de 0 à 100 %.
+class Knob final : public juce::Component
 {
 public:
     enum class Style { ivory, black, small };
 
-    EndlessKnob (juce::RangedAudioParameter& p, Style s)
+    Knob (juce::RangedAudioParameter& p, Style s)
         : parameter (p), style (s),
-          attachment (p, [this] (float v) { valueChanged (parameter.convertTo0to1 (v)); })
+          attachment (p, [this] (float v) { value = parameter.convertTo0to1 (v); repaint(); })
     {
         attachment.sendInitialUpdate();
         setTitle (p.getName (32));
         setRepaintsOnMouseActivity (true);
+    }
+
+    // Texte affiché au centre à la place du volume (levier voisin survolé).
+    void setReadout (const juce::String& text)
+    {
+        if (readout == text) return;
+        readout = text;
+        repaint();
+    }
+
+    void setAppearance (Style s, const juce::String& title)
+    {
+        style = s;
+        setTitle (title);
+        repaint();
     }
 
     void paint (juce::Graphics& g) override
@@ -53,15 +68,17 @@ public:
         g.setGradientFill ({ base.darker (0.12f), c.x, cap.getY(), base.brighter (0.1f), c.x, cap.getBottom(), false });
         g.fillEllipse (cap);
 
-        // repère mécanique : tourne librement
+        // repère : même angle que le bout de l'arc
+        const float angle = start + (end - start) * value;
         const juce::Point<float> dir (std::sin (angle), -std::cos (angle));
         g.setColour (style == Style::ivory ? colours::black : colours::ivory);
         g.drawLine ({ c + dir * (radius * 0.55f), c + dir * (radius * 0.9f) }, 2.5f);
 
-        if (isMouseOverOrDragging())
+        if (isMouseOverOrDragging() || readout.isNotEmpty())
         {
-            const auto text = parameter.getCurrentValueAsText();
-            const auto box = juce::Rectangle<float> (juce::jmin (area.getWidth(), 66.0f), 17.0f).withCentre (c);
+            auto text = readout.isNotEmpty() ? readout : parameter.getCurrentValueAsText();
+            if (area.getWidth() < 54.0f) text = text.upToFirstOccurrenceOf (" dB", false, false);
+            const auto box = juce::Rectangle<float> (juce::jmin (area.getWidth(), 70.0f), 17.0f).withCentre (c);
             g.setColour (colours::black.withAlpha (0.92f)); g.fillRoundedRectangle (box, 3.0f);
             g.setColour (colours::amber); g.setFont (technicalFont (11.0f));
             g.drawText (text, box, juce::Justification::centred);
@@ -92,7 +109,7 @@ public:
     }
     void mouseDoubleClick (const juce::MouseEvent&) override
     {
-        attachment.setValueAsPartOfGesture (parameter.convertFrom0to1 (parameter.getDefaultValue()));
+        attachment.setValueAsCompleteGesture (parameter.convertFrom0to1 (parameter.getDefaultValue()));
     }
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
@@ -103,21 +120,13 @@ public:
 private:
     void turn (float delta)
     {
-        const float target = juce::jlimit (0.0f, 1.0f, value + delta);
-        angle += (delta - (target - value)) * 9.0f; // la rotation continue en butée de valeur
-        attachment.setValueAsPartOfGesture (parameter.convertFrom0to1 (target));
-        repaint();
-    }
-    void valueChanged (float normalised)
-    {
-        angle += (normalised - value) * 9.0f;
-        value = normalised;
-        repaint();
+        attachment.setValueAsPartOfGesture (parameter.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, value + delta)));
     }
 
     juce::RangedAudioParameter& parameter;
     Style style;
-    float value = 0, angle = 0, lastY = 0;
+    float value = 0, lastY = 0;
+    juce::String readout;
     juce::ParameterAttachment attachment;
 };
 }

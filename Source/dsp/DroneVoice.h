@@ -1,5 +1,6 @@
 #pragma once
 #include "OrganicDrift.h"
+#include "Sounds.h"
 
 namespace reverie
 {
@@ -10,38 +11,61 @@ class DroneVoice
 {
 public:
     static constexpr int controlInterval = 32;
-    static constexpr int numPartials = 8;
+    static constexpr int numPartials = Sound::numPartials;
 
-    void prepare (double internalRate, double outputRate, double frequency, int index, float gainRampSeconds = 0.010f)
+    void prepare (double internalRate, double outputRate, double frequency, int index, double bendCents = 0.0)
     {
-        rate = internalRate; nyquistLimit = 0.45 * outputRate; hz = frequency;
+        rate = internalRate; nyquistLimit = 0.45 * outputRate; hz = targetHz = frequency; glideLeft = 0;
+        gain.prepare (rate, 0.010); gain.snap (0.0f);
+        bend.prepare (rate / controlInterval, 0.04); bend.snap ((float) bendCents);
+        ic1 = ic2 = 0.0f; counter = 0; stale = true;
+        increment = hz / rate;
+        if (started) return;                          // phases et drift conservés
+        started = true;
         Random r; r.s = 7919u * (uint32_t) (index + 1);
         for (int i = 0; i < 8; ++i) r.next();
         phase = r.next() + 1.0;                       // [0, 2) cycles
-        for (auto& o : partialOffset) o = 0.04f * r.next();
+        for (int i = 0; i < numPartials; ++i)
+        {
+            const double offset = 2.0 * kPi * 0.04 * r.next();
+            offsetCos[i] = (float) std::cos (offset); offsetSin[i] = (float) std::sin (offset);
+        }
         pitchDrift.reset ((uint32_t) index * 4u + 11u);
         ampDrift.reset   ((uint32_t) index * 4u + 12u);
         widthDrift.reset ((uint32_t) index * 4u + 13u);
         toneDrift.reset  ((uint32_t) index * 4u + 14u);
-        gain.prepare (rate, gainRampSeconds); gain.snap (0.0f);
-        ic1 = ic2 = 0.0f; counter = 0;
-        increment = hz / rate;
+        for (auto& p : sidePhase) p = 0.5 * (r.next() + 1.0);
+        noise.s = r.s;
     }
 
     void setGain (float g) noexcept { gain.set (g); }
+
+    void setBend (float cents) noexcept { bend.set (cents); }
+
+    // Changement de gamme : glissement court, la phase ne saute jamais.
+    void setFrequency (double newHz) noexcept
+    {
+        if (newHz == targetHz) return;
+        targetHz = newHz;
+        glideLeft = std::max (1, (int) (0.06 * rate / controlInterval));
+        glideRatio = std::pow (targetHz / hz, 1.0 / glideLeft);
+    }
     bool isSilent() const noexcept { return gain.silent(); }
     double getPhase() const noexcept { return phase; }
     double getCurrentHz() const noexcept { return increment * rate; }
 
-    float next (const Timbre& t, const SineTable& sine) noexcept
+    float next (const Timbre& t, const Sound& s, const SineTable& sine) noexcept
     {
-        if (counter == 0) updateControls (t, sine);
+        if (counter == 0) updatePitch (t, sine);
         if (--counter < 0) counter = 0;
 
         phase += increment;
         if (phase >= 2.0) phase -= 2.0;
+        sidePhase[0] += increment * detuneUp;   if (sidePhase[0] >= 1.0) sidePhase[0] -= 1.0;
+        sidePhase[1] += increment * detuneDown; if (sidePhase[1] >= 1.0) sidePhase[1] -= 1.0;
 
-        if (gain.silent()) { ic1 = ic2 = 0.0f; return 0.0f; } // la phase continue
+        if (gain.silent()) { ic1 = ic2 = 0.0f; stale = true; return 0.0f; } // la phase continue
+        if (stale) updateTone (t, s);
 
         const double p = phase >= 1.0 ? phase - 1.0 : phase;
         const double dt = increment;
@@ -50,8 +74,12 @@ public:
         double p2 = p - width; if (p2 < 0.0) p2 += 1.0;
         const float pulse = (p < width ? 1.0f : -1.0f) + polyBlep (p, dt) - polyBlep (p2, dt)
                             - (float) (2.0 * width - 1.0);
-        const float body = sine (p);
-        const float analog = 0.45f * saw + 0.30f * pulse + 0.25f * body;
+        float analog = s.saw * saw + s.pulse * pulse + s.body * sine (p);
+        if (s.triangle > 0.0f) analog += s.triangle * (float) (4.0 * std::abs (p < 0.75 ? p - 0.25 : p - 1.25) - 1.0) * -1.0f;
+        if (s.ensemble > 0.0f)
+            for (const double q : sidePhase) analog += 0.6f * s.ensemble * ((float) (2.0 * q - 1.0) - polyBlep (q, dt));
+        if (s.bell > 0.0f) analog += s.bell * sine (p + 4.0 + (double) (s.bellIndex * sine (3.5 * phase)));
+        if (s.air > 0.0f)  analog += s.air * noise.next();
 
         // passe-bas TPT 12 dB/octave
         const float v3 = analog - ic2;
@@ -60,11 +88,8 @@ public:
         ic1 = flush (2.0f * v1 - ic1);
         ic2 = flush (2.0f * v2 - ic2);
 
-        float organ = 0.0f;
-        for (int i = 0; i < activePartials; ++i)
-            organ += partialAmp[i] * sine (ratios[i] * phase + 1.0 + partialOffset[i]);
-
-        const float x = 0.55f * v2 + 0.45f * organ * organNorm;
+        float x = s.analogMix * v2 + s.organMix * organ (sine) * organNorm;
+        if (s.fold > 0.0f) x += s.fold * (sine (0.6 * (double) x + 16.0) - x);
         const float y = (std::tanh (drive * (x + bias)) - biasOut) * satNorm;
         return y * amp * gain.next();
     }
@@ -77,35 +102,56 @@ private:
         return 0.0f;
     }
 
-    void updateControls (const Timbre& t, const SineTable& sine) noexcept
+    // Partiels 0.5x 1x 2x 3x 4x 5x 6x 8x, tirés d'un seul couple sinus / cosinus par produits complexes.
+    float organ (const SineTable& sine) const noexcept
+    {
+        struct Z { float c, s; Z operator* (Z o) const noexcept { return { c * o.c - s * o.s, c * o.s + s * o.c }; } };
+        const double half = 0.5 * phase;
+        const Z z1 { sine (half + 0.25), sine (half) };
+        const Z z2 = z1 * z1, z4 = z2 * z2, z6 = z4 * z2, z8 = z4 * z4;
+        const Z z[numPartials] { z1, z2, z4, z6, z8, z8 * z2, z6 * z6, z8 * z8 };
+        float sum = 0.0f;
+        for (int i = 0; i < activePartials; ++i)
+            sum += partialAmp[i] * (z[i].s * offsetCos[i] + z[i].c * offsetSin[i]);
+        return sum;
+    }
+
+    void updatePitch (const Timbre& t, const SineTable& sine) noexcept
     {
         counter = controlInterval;
         const double seconds = controlInterval / rate;
-        const float d = t.drift;
         const float pitch = pitchDrift.advance (seconds, sine);
-        const float level = ampDrift.advance (seconds, sine);
-        const float pw    = widthDrift.advance (seconds, sine);
-        const float tone  = toneDrift.advance (seconds, sine);
+        level = ampDrift.advance (seconds, sine);
+        pw    = widthDrift.advance (seconds, sine);
+        tone  = toneDrift.advance (seconds, sine);
 
-        increment = hz * std::pow (2.0, (double) (2.0f * d * pitch) / 1200.0) / rate;
-        amp = 1.0f + 0.05f * d * level;
-        width = 0.46 + 0.035 * (double) pw * (0.3 + 0.7 * d);
+        if (glideLeft > 0) hz = --glideLeft == 0 ? targetHz : hz * glideRatio;
+        increment = hz * std::pow (2.0, (double) (2.0f * t.drift * pitch + bend.next()) / 1200.0) / rate;
+        stale = true;
+    }
 
-        const double cutoff = std::min (600.0 * std::pow (2.0, 4.0 * t.brightness) * (1.0 + 0.12 * d * tone),
+    void updateTone (const Timbre& t, const Sound& s) noexcept
+    {
+        stale = false;
+        const float d = t.drift;
+        amp = (1.0f + 0.05f * d * level) * (1.0f + s.swell * pw) * s.trim;
+        width = std::clamp ((double) s.width + (double) s.widthMotion * (double) pw * (0.3 + 0.7 * d), 0.05, 0.95);
+
+        const double cutoff = std::min (600.0 * std::pow (2.0, 4.0 * t.brightness + s.cutoff) * (1.0 + 0.12 * d * tone),
                                         nyquistLimit);
         const float g = (float) std::tan (kPi * cutoff / rate);
-        const float k = 1.35f;
-        a1 = 1.0f / (1.0f + g * (g + k)); a2 = g * a1; a3 = g * a2;
+        a1 = 1.0f / (1.0f + g * (g + s.damping)); a2 = g * a1; a3 = g * a2;
 
         float sum = 0.0f;
         activePartials = 0;
         for (int i = 0; i < numPartials; ++i)
         {
             if (ratios[i] * hz >= nyquistLimit) break;
-            float a = amps[i];
+            float a = s.organ[(size_t) i];
+            sum += a;
             if (ratios[i] >= 2.0)
                 a *= (0.4f + 1.2f * t.brightness) * (1.0f + 0.12f * d * ((i & 1) ? tone : -tone));
-            partialAmp[i] = a; sum += amps[i];
+            partialAmp[i] = a;
             activePartials = i + 1;
         }
         organNorm = sum > 0.0f ? 1.25f / sum : 0.0f;
@@ -117,14 +163,19 @@ private:
     }
 
     static constexpr double ratios[numPartials] { 0.5, 1, 2, 3, 4, 5, 6, 8 };
-    static constexpr float  amps[numPartials]   { 0.10f, 1.0f, 0.48f, 0.25f, 0.18f, 0.08f, 0.06f, 0.04f };
+    static constexpr double detuneUp = 1.0052, detuneDown = 0.99483; // environ +/- 9 cents
     static constexpr float  bias = 0.12f;
 
     double rate = 96000, nyquistLimit = 20000, hz = 220, phase = 0, increment = 0, width = 0.46;
-    float partialOffset[numPartials] {}, partialAmp[numPartials] {};
+    double targetHz = 220, glideRatio = 1, sidePhase[2] {};
+    int glideLeft = 0;
+    float offsetCos[numPartials] {}, offsetSin[numPartials] {}, partialAmp[numPartials] {};
+    float level = 0, pw = 0, tone = 0;
     int activePartials = 0, counter = 0;
+    bool started = false, stale = true;
+    Random noise;
     float organNorm = 0, amp = 1, a1 = 0, a2 = 0, a3 = 0, ic1 = 0, ic2 = 0, drive = 1, biasOut = 0, satNorm = 1;
     OrganicDrift pitchDrift, ampDrift, widthDrift, toneDrift;
-    Ramp gain;
+    Ramp gain, bend;
 };
 }
