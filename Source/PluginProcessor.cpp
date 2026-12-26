@@ -16,6 +16,7 @@ ReverieProcessor::ReverieProcessor()
     drift      = state.getRawParameterValue ("drift");
     scale      = state.getRawParameterValue ("scale");
     sound      = state.getRawParameterValue ("sound");
+    octave     = state.getRawParameterValue ("octave");
 }
 
 reverie::EngineParams ReverieProcessor::readParameters() const noexcept
@@ -30,6 +31,7 @@ reverie::EngineParams ReverieProcessor::readParameters() const noexcept
     p.drift = drift->load();
     p.scale = juce::roundToInt (scale->load());
     p.sound = juce::roundToInt (sound->load());
+    p.octave = juce::roundToInt (octave->load());
     return p;
 }
 
@@ -50,6 +52,7 @@ void ReverieProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     if (buffer.getNumChannels() < 2) { buffer.clear(); return; }
     // Le moteur travaille échantillon par échantillon : toute taille de bloc est acceptée.
     engine.process (buffer.getWritePointer (0), buffer.getWritePointer (1), buffer.getNumSamples(), readParameters());
+    scope.push (buffer.getReadPointer (0), buffer.getReadPointer (1), buffer.getNumSamples());
 }
 
 void ReverieProcessor::getStateInformation (juce::MemoryBlock& data)

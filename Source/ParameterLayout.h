@@ -76,6 +76,10 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
                 const int c = juce::roundToInt (v);
                 return (c > 0 ? "+" : "") + juce::String (c) + " cents";
             })));
+
+    // Ajout de la 1.3
+    layout.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { "octave", 1 }, "OCTAVE", kMinOctave, kMaxOctave, 0,
+        juce::AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return (v > 0 ? "+" : "") + juce::String (v); })));
     return layout;
 }
 }

@@ -31,12 +31,14 @@ inline constexpr std::array<Scale, 24> kScales {{
 inline constexpr int kNumScales = (int) kScales.size();
 inline constexpr int kDefaultScale = 2; // Ré mineur
 
-inline int noteMidi (int scale, int note)
+inline constexpr int kMinOctave = -2, kMaxOctave = 3; // décalage commun aux deux rangées
+
+inline int noteMidi (int scale, int note, int octave = 0)
 {
     static constexpr int minorSteps[kNotesPerRow] { 0, 2, 3, 5, 7, 8, 10 };
     static constexpr int majorSteps[kNotesPerRow] { 0, 2, 4, 5, 7, 9, 11 };
     const auto& s = kScales[(size_t) scale];
-    return 48 + s.tonic + (s.minor ? minorSteps : majorSteps)[note % kNotesPerRow] + 12 * (note / kNotesPerRow);
+    return 48 + 12 * octave + s.tonic + (s.minor ? minorSteps : majorSteps)[note % kNotesPerRow] + 12 * (note / kNotesPerRow);
 }
 
 inline bool isBlackKey (int midi)
@@ -46,19 +48,19 @@ inline bool isBlackKey (int midi)
 }
 
 // Nom de touche de piano : une altération simple, jamais de double bémol.
-inline std::string noteName (int scale, int note)
+inline std::string noteName (int scale, int note, int octave = 0)
 {
     static constexpr const char* flat[12]  { "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B" };
     static constexpr const char* sharp[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-    const int m = noteMidi (scale, note);
+    const int m = noteMidi (scale, note, octave);
     return (kScales[(size_t) scale].flats ? flat : sharp)[m % 12] + std::to_string (m / 12 - 1);
 }
 
 inline double midiToHz (int midi) { return 440.0 * std::pow (2.0, (midi - 69.0) / 12.0); }
 
-inline double sourceFrequency (int source, int scale = kDefaultScale)
+inline double sourceFrequency (int source, int scale = kDefaultScale, int octave = 0)
 {
-    const double base = midiToHz (noteMidi (scale, source / 2));
+    const double base = midiToHz (noteMidi (scale, source / 2, octave));
     return (source % 2 == 0) ? base : base * std::pow (2.0, kMicroCents / 1200.0);
 }
 }

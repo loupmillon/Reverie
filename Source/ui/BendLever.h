@@ -34,12 +34,12 @@ public:
 
         // plaque et ses deux vis
         const auto plate = area.reduced (3.0f, 0.5f);
-        g.setGradientFill ({ juce::Colour (0xff3a403f), cx, plate.getY(), juce::Colour (0xff1c2020), cx, plate.getBottom(), false });
+        g.setGradientFill ({ juce::Colour (0xff403b35), cx, plate.getY(), juce::Colour (0xff1f1c19), cx, plate.getBottom(), false });
         g.fillRoundedRectangle (plate, 4.0f);
         g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRoundedRectangle (plate, 4.0f, 1.0f);
         for (float v : { plate.getY() + 5.0f, plate.getBottom() - 5.0f })
         {
-            g.setColour (juce::Colour (0xff9a9f98)); g.fillEllipse (cx - 2.5f, v - 2.5f, 5, 5);
+            g.setColour (juce::Colour (0xffa09a8e)); g.fillEllipse (cx - 2.5f, v - 2.5f, 5, 5);
             g.setColour (colours::black);            g.drawLine (cx - 1.5f, v - 1.0f, cx + 1.5f, v + 1.0f, 0.9f);
         }
 

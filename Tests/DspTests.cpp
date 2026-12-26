@@ -118,6 +118,19 @@ int main()
         }
         CHECK (smooth, "changement de gamme sans saut de phase ni discontinuite");
         CHECK (exact, "accordage exact apres chaque changement de gamme");
+
+        q.scale = kDefaultScale; exact = smooth = true;
+        int from = 0;
+        for (int o : { 1, 2, 3, -2, 9, 0 })
+        {
+            const int highest = std::max (from, std::min (o, kMaxOctave)); from = std::min (o, kMaxOctave); // le glissando part de l'octave precedente
+            q.octave = o;
+            const float loudest = maxStep (render (*e, q, 9600).l);
+            smooth = smooth && loudest < before * std::pow (2.0f, (float) highest + 1.6f);
+            const double want = std::pow (2.0, std::min (o, kMaxOctave));
+            for (int i = 0; i < kNumSources; ++i) exact = exact && std::abs (e->voice (i).getCurrentHz() / sourceFrequency (i) - want) < 1e-9;
+        }
+        CHECK (exact && smooth, "decalage d'octave exact, borne a -2 / +3, sans discontinuite");
     }
 
     // Pitch bend : +/-200 cents, la note seule, sans clic, retour exact
@@ -148,17 +161,33 @@ int main()
             const auto o = render (*e, q, 240000);
             double rms = 0; for (size_t i = 0; i < o.l.size(); ++i) rms += (double) o.l[i] * o.l[i] + (double) o.r[i] * o.r[i];
             rms = std::sqrt (rms / (2.0 * o.l.size())); low = std::min (low, rms); high = std::max (high, rms);
-            q.level.fill (0); render (*e, q, 48000);
-            ok = ok && std::isfinite (rms) && render (*e, q, 4800).peak() == 0.0f;
+            q.level.fill (0); render (*e, q, 48000 * 9);
+            ok = ok && std::isfinite (rms) && render (*e, q, 4800).peak() < 1.0e-4f; // les echos s'eteignent
         }
         std::printf ("info  ecart de volume entre sons : %.1f dB\n", 20 * std::log10 (high / low));
-        CHECK (ok && low > 0.005 && high < low * 2.0, "tous les sons : audibles, stables, silence exact apres fermeture");
+        CHECK (ok && low > 0.005 && high < low * 2.0, "tous les sons : audibles, stables, volumes proches, silence apres fermeture");
 
         EngineParams q; q.space = 0; q.level[4] = 1.0f; q.sound = 1;
         auto e = make (48000, q); render (*e, q, 24000);
         const float a = maxStep (render (*e, q, 24000).l);
         q.sound = 4; const float during = maxStep (render (*e, q, 14400).l), b = maxStep (render (*e, q, 48000).l);
         CHECK (during <= std::max (a, b) * 1.1f, "passage d'un son a l'autre sans discontinuite");
+    }
+
+    // Shimmer et echos : tout ouvert, SPACE au maximum, le niveau ne s'emballe pas et la queue s'eteint
+    {
+        bool ok = true;
+        for (int s = 0; s < kNumSounds; ++s)
+        {
+            if (makeSounds()[(size_t) s].shimmer <= 0.0f && makeSounds()[(size_t) s].delay <= 0.3f) continue;
+            EngineParams q; q.sound = s; q.space = q.brightness = q.warmth = 1; q.masterDb = -20; q.level.fill (1.0f);
+            auto e = make (48000, q); render (*e, q, 96000);
+            const float early = render (*e, q, 48000).peak(); render (*e, q, 48000 * 4);
+            ok = ok && render (*e, q, 48000).peak() < early * 2.0f;
+            q.level.fill (0); render (*e, q, 48000 * 10);
+            ok = ok && render (*e, q, 48000).peak() < 1.0e-4f;
+        }
+        CHECK (ok, "shimmer et echos stables, queue qui s'eteint");
     }
 
     // Queue de réverbération

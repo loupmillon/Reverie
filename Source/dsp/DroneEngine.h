@@ -3,6 +3,7 @@
 #include "Chorus.h"
 #include "Decimator.h"
 #include "DroneVoice.h"
+#include "Effects.h"
 #include "MicrotonalScale.h"
 #include "OutputProtection.h"
 #include "StereoReverb.h"
@@ -14,7 +15,7 @@ struct EngineParams
     std::array<float, kNumSources> level {};   // positions 0..1
     std::array<float, kNumNotes> bend {};      // cents, pour la note seule (pas sa variante)
     float masterDb = 0, space = 0.3f, warmth = 0.35f, brightness = 0.5f, drift = 0.5f;
-    int scale = kDefaultScale, sound = 0;
+    int scale = kDefaultScale, octave = 0, sound = 0;
 };
 
 // Courbe cubique : précision aux faibles volumes, silence exact à 0.
@@ -30,12 +31,13 @@ public:
         sr = sampleRate;
         factor = sr < 80000.0 ? 2 : 1;
         scale = std::clamp (p.scale, 0, kNumScales - 1);
+        octave = std::clamp (p.octave, kMinOctave, kMaxOctave);
         targetSound = std::clamp (p.sound, 0, kNumSounds - 1);
         sound = fromSound = sounds[(size_t) targetSound]; morphLeft = 0; morphCounter = 0;
         morphLength = std::max (1, (int) (morphSeconds * sr / morphInterval));
         for (int i = 0; i < kNumSources; ++i)
         {
-            voices[(size_t) i].prepare (sr * factor, sr, sourceFrequency (i, scale), 16 * (i / (2 * kNotesPerRow)) + i % (2 * kNotesPerRow),
+            voices[(size_t) i].prepare (sr * factor, sr, sourceFrequency (i, scale, octave), 16 * (i / (2 * kNotesPerRow)) + i % (2 * kNotesPerRow),
                                         bendOf (p, i));
             const int note = (i / 2) % kNotesPerRow;
             const float pan = 0.22f * (((note + i / (2 * kNotesPerRow)) & 1) ? 1.0f : -1.0f)
@@ -44,7 +46,9 @@ public:
             panL[(size_t) i] = (float) (std::cos (angle) * std::sqrt (2.0));
             panR[(size_t) i] = (float) (std::sin (angle) * std::sqrt (2.0));
         }
-        decL.reset(); decR.reset(); chorus.prepare (sr); reverb.prepare (sr); limiter.prepare (sr);
+        decL.reset(); decR.reset(); chorus.prepare (sr); crusher.prepare (sr); tremolo.prepare (sr); delay.prepare (sr); shimmer.prepare (sr);
+        formant.prepare (sr); formant.setFrequencies (sound.formantA, sound.formantB); shimmerFeed = 0;
+        reverb.prepare (sr); limiter.prepare (sr);
         for (auto* r : { &master, &space, &warmth, &brightness, &drift }) r->prepare (sr, 0.03);
         master.snap (dbToGain (p.masterDb)); space.snap (p.space); warmth.snap (p.warmth);
         brightness.snap (p.brightness); drift.snap (p.drift);
@@ -62,10 +66,11 @@ public:
             voices[(size_t) i].setGain (levelToGain (finiteOrZero (p.level[(size_t) i])));
             voices[(size_t) i].setBend (bendOf (p, i));
         }
-        if (const int s = std::clamp (p.scale, 0, kNumScales - 1); s != scale)
+        const int newScale = std::clamp (p.scale, 0, kNumScales - 1), newOctave = std::clamp (p.octave, kMinOctave, kMaxOctave);
+        if (newScale != scale || newOctave != octave)
         {
-            scale = s;
-            for (int i = 0; i < kNumSources; ++i) voices[(size_t) i].setFrequency (sourceFrequency (i, scale));
+            scale = newScale; octave = newOctave;
+            for (int i = 0; i < kNumSources; ++i) voices[(size_t) i].setFrequency (sourceFrequency (i, scale, octave));
         }
         if (const int s = std::clamp (p.sound, 0, kNumSounds - 1); s != targetSound)
         {
@@ -76,8 +81,8 @@ public:
 
         for (int n = 0; n < numSamples; ++n)
         {
-            const Timbre t { warmth.next(), brightness.next(), drift.next() };
-            if (--morphCounter < 0) { morphCounter = morphInterval - 1; advanceMorph(); }
+                        if (--morphCounter < 0) { morphCounter = morphInterval - 1; advanceMorph(); updateTape(); }
+            const Timbre t { warmth.next(), brightness.next(), drift.next(), tapePitch };
             float l = 0, r = 0;
             for (int o = 0; o < factor; ++o)
             {
@@ -97,11 +102,16 @@ public:
             dcR = flush (dcR + dcCoef * (r - dcR)); r -= dcR;
             if (std::abs (l) < 1.0e-7f && std::abs (r) < 1.0e-7f && allSilent()) { l = r = 0; dcL = dcR = 0; }
 
+            crusher.process (l, r, sound.crush);
+            formant.process (l, r, sound.formant);
+            tremolo.process (l, r, sound.tremolo, sound.tremoloHz, sine);
             chorus.process (l, r, sound.chorus, sound.chorusDepth, sine);
+            delay.process (l, r, sound.delay, sound.delayFeedback);
 
             float wl, wr;
-            reverb.process (l, r, wl, wr, sine);
-            const float s = space.next(), m = master.next();
+            reverb.process (l + shimmerFeed, r + shimmerFeed, wl, wr, sine);
+            shimmerFeed = shimmer.process (0.5f * (wl + wr), sound.shimmer, sine);
+            const float s = std::min (1.0f, space.next() * sound.reverb), m = master.next();
             l = (l * (1.0f - 0.5f * s) + wl * s) * m;
             r = (r * (1.0f - 0.5f * s) + wr * s) * m;
             limiter.process (l, r);
@@ -118,9 +128,21 @@ private:
     {
         if (morphLeft == 0) return;
         const auto& to = sounds[(size_t) targetSound];
-        if (--morphLeft == 0) { sound = to; return; }
+        if (--morphLeft == 0) { sound = to; formant.setFrequencies (sound.formantA, sound.formantB); return; }
         const float x = 1.0f - (float) morphLeft / (float) morphLength;
         Sound::forEach (sound, fromSound, to, [x] (float a, float b) { return a + (b - a) * x; });
+        formant.setFrequencies (sound.formantA, sound.formantB);
+    }
+
+    // Bande usée (pleurage lent) et vibrato, communs à toutes les voix.
+    void updateTape() noexcept
+    {
+        const double dt = morphInterval / sr;
+        const double rates[4] { 0.43, 1.17, 6.3, 5.2 };
+        for (int i = 0; i < 4; ++i) { tape[i] += rates[i] * dt; if (tape[i] >= 1.0) tape[i] -= 1.0; }
+        tapePitch = sound.wobble > 0.0f || sound.vibrato > 0.0f
+                  ? sound.wobble * (0.55f * sine (tape[0]) + 0.33f * sine (tape[1]) + 0.12f * sine (tape[2])) + sound.vibrato * sine (tape[3])
+                  : 0.0f;
     }
 
     static float bendOf (const EngineParams& p, int source) noexcept
@@ -140,9 +162,16 @@ private:
     std::array<float, kNumSources> panL {}, panR {};
     const std::array<Sound, kNumSounds> sounds = makeSounds();
     Sound sound, fromSound;
-    int scale = kDefaultScale, targetSound = 0, morphLeft = 0, morphLength = 1, morphCounter = 0;
+    int scale = kDefaultScale, octave = 0, targetSound = 0, morphLeft = 0, morphLength = 1, morphCounter = 0;
     Decimator decL, decR;
     Chorus chorus;
+    Crusher crusher;
+    Formant formant;
+    Tremolo tremolo;
+    PingPongDelay delay;
+    Shimmer shimmer;
+    double tape[4] {};
+    float tapePitch = 0, shimmerFeed = 0;
     StereoReverb reverb;
     OutputProtection limiter;
     Ramp master, space, warmth, brightness, drift;

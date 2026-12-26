@@ -5,9 +5,9 @@ namespace reverie
 {
 namespace colours
 {
-    const juce::Colour panel { 0xff0d1614 }, panelLight { 0xff14211e }, trace { 0xff2a473e },
+    const juce::Colour panel { 0xff100f0e }, panelLight { 0xff1d1b19 }, trace { 0xff5b4632 },
                        ivory { 0xffe8e2d0 }, black { 0xff17181a }, amber { 0xffffab2e },
-                       text { 0xffcbc6b4 }, dim { 0xff77796e };
+                       text { 0xffd8d0bd }, dim { 0xff968d7c };
 }
 
 inline juce::Font technicalFont (float height, bool bold = false)
@@ -16,13 +16,19 @@ inline juce::Font technicalFont (float height, bool bold = false)
                                           bold ? juce::Font::bold : juce::Font::plain));
 }
 
+inline juce::Font labelFont (float height, bool bold = false)
+{
+    return juce::Font (juce::FontOptions (juce::Font::getDefaultSansSerifFontName(), height,
+                                          bold ? juce::Font::bold : juce::Font::plain)).withExtraKerningFactor (0.05f);
+}
+
 class CustomLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
     CustomLookAndFeel()
     {
         setColour (juce::ComboBox::textColourId, colours::text);
-        setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff101917));
+        setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff15110e));
         setColour (juce::PopupMenu::textColourId, colours::text);
         setColour (juce::PopupMenu::headerTextColourId, colours::amber);
         setColour (juce::PopupMenu::highlightedBackgroundColourId, colours::trace);
@@ -40,7 +46,7 @@ public:
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool down) override
     {
         g.setColour (down ? colours::amber : colours::text);
-        g.setFont (technicalFont (12.0f, true));
+        g.setFont (labelFont (12.0f, true));
         g.drawText (b.getButtonText(), b.getLocalBounds(), juce::Justification::centred);
     }
 
@@ -55,7 +61,7 @@ public:
         arrow.addTriangle (x - 4, y - 2, x + 4, y - 2, x, y + 3);
         g.setColour (colours::amber); g.fillPath (arrow);
     }
-    juce::Font getComboBoxFont (juce::ComboBox&) override { return technicalFont (13.0f, true); }
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return labelFont (14.0f, true); }
     void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
     {
         label.setBounds (6, 1, box.getWidth() - 28, box.getHeight() - 2);
@@ -66,6 +72,6 @@ public:
     {
         return LookAndFeel_V4::getOptionsForComboBoxPopupMenu (box, label).withParentComponent (box.getParentComponent());
     }
-    juce::Font getPopupMenuFont() override { return technicalFont (13.0f); }
+    juce::Font getPopupMenuFont() override { return labelFont (14.0f); }
 };
 }

@@ -17,7 +17,7 @@ int main (int argc, char** argv)
     juce::MidiBuffer midi;
     const auto run = [&] (int blocks) { float peak = 0; for (int i = 0; i < blocks; ++i) { a.processBlock (buffer, midi); peak = juce::jmax (peak, buffer.getMagnitude (0, 512)); } return peak; };
 
-    check (a.getParameters().size() == 49, "49 parametres exposes");
+    check (a.getParameters().size() == 50, "50 parametres exposes");
     check (run (50) == 0.0f, "chargement silencieux");
     a.state.getParameter ("note_01_gain")->setValueNotifyingHost (0.8f);
     check (run (50) > 0.01f, "son sans MIDI ni transport");
@@ -31,7 +31,7 @@ int main (int argc, char** argv)
     bool same = true;
     for (int i = 0; i < a.getParameters().size(); ++i)
         same = same && std::abs (a.getParameters()[i]->getValue() - b.getParameters()[i]->getValue()) < 1.0e-5f;
-    check (same, "sauvegarde et restauration des 49 parametres");
+    check (same, "sauvegarde et restauration des 50 parametres");
 
     // Projet enregistré avec la 1.0 : huit notes, D4 portant le numéro 08
     {
@@ -50,7 +50,7 @@ int main (int argc, char** argv)
         const auto is = [&c] (const char* id, float v) { return std::abs (c.state.getRawParameterValue (id)->load() - v) < 1.0e-4f; };
         check (is ("note_01_gain", 0.7f) && is ("note_09_gain", 0.6f) && is ("note_09_micro_gain", 0.4f) && is ("space", 0.9f)
                && is ("note_02_gain", 0) && is ("note_10_gain", 0) && is ("note_01_bend", 0)
-               && is ("scale", (float) reverie::kDefaultScale) && is ("sound", 0),
+               && is ("scale", (float) reverie::kDefaultScale) && is ("sound", 0) && is ("octave", 0),
                "un projet 1.0 se rouvre avec les memes notes, en re mineur, son Reverie");
     }
 
