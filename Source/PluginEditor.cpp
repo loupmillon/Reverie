@@ -112,7 +112,7 @@ ReveriePanel::~ReveriePanel() { setLookAndFeel (nullptr); }
 void ReveriePanel::nextFrame()
 {
     const double now = juce::Time::getMillisecondCounterHiRes();
-    if (now - lastFrame < 14.0) return; // 60 images par seconde suffisent, même sur un écran à 144 Hz
+    if (now - lastFrame < 12.0) return; // environ 60 à 72 images par seconde, même sur un écran à 144 Hz
     if (isShowing()) screen.advance ((float) ((now - lastFrame) * 0.001));
     lastFrame = now;
 }
@@ -126,8 +126,14 @@ juce::Point<float> ReveriePanel::noteCentre (int note) const
 // Chaque potard garde son degré et ses réglages ; sa hauteur et sa couleur suivent le clavier.
 void ReveriePanel::updateNotes()
 {
-    scale  = juce::jlimit (0, kNumScales - 1, juce::roundToInt (processor.state.getRawParameterValue ("scale")->load()));
-    octave = juce::jlimit (kMinOctave, kMaxOctave, juce::roundToInt (processor.state.getRawParameterValue ("octave")->load()));
+    // Lu sur le paramètre lui-même : getRawParameterValue peut encore contenir l'ancienne valeur dans cette notification.
+    const auto current = [this] (const char* id)
+    {
+        const auto* q = processor.state.getParameter (id);
+        return juce::roundToInt (q->convertFrom0to1 (q->getValue()));
+    };
+    scale  = juce::jlimit (0, kNumScales - 1, current ("scale"));
+    octave = juce::jlimit (kMinOctave, kMaxOctave, current ("octave"));
     for (int n = 0; n < kNumNotes; ++n)
     {
         const bool black = isBlackKey (noteMidi (scale, n));

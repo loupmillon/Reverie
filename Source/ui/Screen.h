@@ -159,7 +159,7 @@ private:
         const float rmsL = std::sqrt (energyL / (float) total), rmsR = std::sqrt (energyR / (float) total);
         levelL += (rmsL - levelL) * juce::jmin (1.0f, dt * 10.0f);
         levelR += (rmsR - levelR) * juce::jmin (1.0f, dt * 10.0f);
-        const float gain = stopped || loud < 1.0e-5f ? 0.0f : std::pow (loud, 0.45f) / loud; // les sons faibles restent visibles
+        const float gain = stopped || loud < 1.0e-5f ? 0.0f : std::pow (loud, 0.30f) / loud; // les sons faibles restent visibles
 
         const auto at = [] (const std::vector<float>& x, float pos)
         {
@@ -187,12 +187,16 @@ private:
             for (int i = 0; i < points; ++i) trails[0][(size_t) i] = 0.5f * (waveL[(size_t) i] + waveR[(size_t) i]);
         }
         const float blend = 1.0f - std::exp (-dt * 20.0f);
-        for (int i = 0; i < points; ++i)
+        const auto follow = [&] (const std::vector<float>& x, std::array<float, points>& wave)
         {
-            const float p = (float) best + (float) i * step;
-            waveL[(size_t) i] += (gain * at (left, p)  - waveL[(size_t) i]) * blend;
-            waveR[(size_t) i] += (gain * at (right, p) - waveR[(size_t) i]) * blend;
-        }
+            std::array<float, points> target;
+            for (int i = 0; i < points; ++i) target[(size_t) i] = gain * at (x, (float) best + (float) i * step);
+            for (int pass = 0; pass < 2; ++pass) // trait souple, sans dents de scie
+                for (size_t i = 1; i + 1 < target.size(); ++i) target[i] = 0.25f * (target[i - 1] + 2.0f * target[i] + target[i + 1]);
+            for (size_t i = 0; i < target.size(); ++i) wave[i] += (target[i] - wave[i]) * blend;
+        };
+        follow (left, waveL);
+        follow (right, waveR);
     }
 
     void emitParticles (float dt)
@@ -285,7 +289,7 @@ private:
             const float x = (float) i / (float) (points - 1);
             const float edge = std::sin (juce::MathConstants<float>::pi * x), window = std::sqrt (juce::jmax (0.0f, edge));
             const float breath = 0.008f * std::sin (9.0f * x + clock * 1.3f) * edge;
-            const auto c = place (x, 0.5f - 0.40f * window * std::tanh (shape (i)) - breath - bendAt (x));
+            const auto c = place (x, 0.5f - 0.46f * window * std::tanh (shape (i)) - breath - bendAt (x));
             if (i == 0) p.startNewSubPath (c); else p.lineTo (c);
         }
         return p;
